@@ -16,6 +16,7 @@ pub struct Clock {
     input: VecDeque<f32>,
     output: VecDeque<f32>,
     head: Option<i64>,
+    valid_from: i64,
     next: u64,
     correction: f64,
     delay: i64,
@@ -40,18 +41,19 @@ impl Clock {
             input: VecDeque::with_capacity(hz as usize / 10),
             output: VecDeque::with_capacity(RATE as usize / 2),
             head: None,
+            valid_from: 0,
             next: 0,
             correction: 0.,
         })
     }
 
-    /// Timestamp of the first sample, in units of 1/16000 s.
+    /// Earliest usable timestamp, excluding the resampler's initial padding.
     pub fn start(&self) -> Option<i64> {
-        self.head.map(|h| h + self.delay)
+        self.head.map(|h| h.max(self.valid_from))
     }
 
     pub fn feed(&mut self, index: u64, at: i64, data: &[f32]) -> Result<()> {
-        let predicted = self.start().unwrap_or(at) as f64
+        let predicted = self.head.map_or(at, |h| h + self.delay) as f64
             + self.output.len() as f64
             + self.input.len() as f64 * self.ratio;
         let error = (predicted - at as f64) / RATE as f64;
@@ -60,6 +62,7 @@ impl Clock {
             self.input.clear();
             self.output.clear();
             self.head = Some(at - self.delay);
+            self.valid_from = at;
             self.correction = 0.;
         } else {
             // Smooth timestamp jitter over ~1 second. Remove phase error over
@@ -101,7 +104,7 @@ impl Clock {
 
     pub fn take(&mut self, at: i64) -> Option<Frame> {
         let head = self.head?;
-        if at < head {
+        if at < self.start()? {
             return None;
         }
         self.discard(((at - head) as usize).min(self.output.len()));
@@ -156,5 +159,63 @@ mod tests {
         assert!(clock.take(160).is_none());
         assert!(clock.take(800).unwrap()[80] < -0.39);
         assert!(clock.take(800).is_none());
+    }
+}
+
+#[cfg(test)]
+mod pipeline {
+    use super::*;
+    use micmesh_core::{Mixer, Mode};
+
+    // Interpolate a continuous, deterministic source onto two different
+    // device clocks. Both callback sizes and timestamp jitter vary.
+    fn sample(t: f64) -> f32 {
+        let random = |i: i64| {
+            let mut x = (i as u32).wrapping_mul(0x9e3779b9);
+            x = (x ^ (x >> 16)).wrapping_mul(0x85ebca6b);
+            (x ^ (x >> 13)) as i32 as f32 / 2147483648.
+        };
+        let x = t / 2.4;
+        let i = x.floor() as i64;
+        random(i) + (random(i + 1) - random(i)) * (x - i as f64) as f32
+    }
+
+    #[test]
+    fn asynchronous_inputs_stay_mixable() {
+        let mut mixer = Mixer::new();
+        let mut locked = 0;
+        let mut devices = [
+            (Clock::new(44100).unwrap(), 44100. * 1.00015, 0, 0.),
+            (Clock::new(48000).unwrap(), 48000. * 0.99982, 0, 31.4),
+        ];
+        for tick in 0..1000 {
+            let at = tick * HOP as i64;
+            let mut frames = [[0.; HOP]; 2];
+            for (id, (clock, rate, index, offset)) in devices.iter_mut().enumerate() {
+                let step = RATE as f64 / *rate;
+                while (*index as f64) * step < at as f64 + 700. {
+                    let n = if *index % 3 == 0 { 256 } else { 401 };
+                    let t = (*index as f64) * step;
+                    let mut block = [0.; 401];
+                    for (j, v) in block[..n].iter_mut().enumerate() {
+                        let pos = t + j as f64 * step;
+                        *v = 0.4 * sample(pos - *offset)
+                            + 0.14 * sample(pos + 100000. * (id + 1) as f64);
+                    }
+                    let jitter = [0, 3, -2, 2, -3][*index as usize % 5];
+                    clock
+                        .feed(*index, t.round() as i64 + jitter, &block[..n])
+                        .unwrap();
+                    *index += n as u64;
+                }
+                frames[id] = clock.take(at).unwrap();
+            }
+            if let Some(o) = mixer.push(Some(&frames[0]), Some(&frames[1]))
+                && matches!(o.mode,Mode::Blended{weight,..} if weight>0.05)
+            {
+                locked += 1;
+            }
+        }
+        assert!(locked > 850, "only {locked} of 1000 frames fused");
     }
 }

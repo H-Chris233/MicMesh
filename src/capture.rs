@@ -31,6 +31,10 @@ struct Packet {
 
 struct Input {
     stream: Stream,
+    track: Track,
+}
+
+struct Track {
     rx: Receiver<Packet>,
     clock: Clock,
 }
@@ -94,9 +98,14 @@ impl Input {
             SampleFormat::U16 => build::<u16>(&device, cfg, epoch, tx)?,
             other => bail!("unsupported input sample format {other}"),
         };
-        Ok(Self { stream, rx, clock })
+        Ok(Self {
+            stream,
+            track: Track { rx, clock },
+        })
     }
+}
 
+impl Track {
     fn receive(&mut self, until: Instant) -> Result<bool> {
         let Ok(p) = self.rx.recv_deadline(until) else {
             return Ok(false);
@@ -110,7 +119,7 @@ impl Input {
             if let Some(f) = self.clock.take(at) {
                 return Ok(Some(f));
             }
-            if self.clock.start().is_some_and(|s| s > at + HOP as i64) || !self.receive(until)? {
+            if self.clock.start().is_some_and(|s| s > at) || !self.receive(until)? {
                 return Ok(None);
             }
         }
@@ -139,18 +148,23 @@ pub fn record(ids: [&str; 2], seconds: u32, path: &Path) -> Result<()> {
     b.stream.play()?;
     let timeout = Instant::now() + Duration::from_secs(3);
     ensure!(
-        a.receive(timeout)? && b.receive(timeout)?,
+        a.track.receive(timeout)? && b.track.receive(timeout)?,
         "both inputs must start within 3 seconds"
     );
-    let first = a.clock.start().unwrap().max(b.clock.start().unwrap());
+    let first = a
+        .track
+        .clock
+        .start()
+        .unwrap()
+        .max(b.track.clock.start().unwrap());
     let mut sink = Sink::new(path, u64::from(seconds) * u64::from(RATE))?;
     let mut missing = [0u32; 2];
     for i in 0..seconds * 100 {
         let at = first + i64::from(i) * HOP as i64;
         // A stalled input may spend only the shared playout budget.
         let until = epoch + Duration::from_secs_f64((at as f64 / RATE as f64 + 0.12).max(0.));
-        let x = a.frame(at, until)?;
-        let y = b.frame(at, until)?;
+        let x = a.track.frame(at, until)?;
+        let y = b.track.frame(at, until)?;
         missing[0] += u32::from(x.is_none());
         missing[1] += u32::from(y.is_none());
         if x.is_none() && y.is_none() && Instant::now() < until {
@@ -173,4 +187,34 @@ pub fn record(ids: [&str; 2], seconds: u32, path: &Path) -> Result<()> {
         "no audio received"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_inside_tick_does_not_consume_future_packets() {
+        let (tx, rx) = bounded(4);
+        let mut track = Track {
+            rx,
+            clock: Clock::new(RATE).unwrap(),
+        };
+        track.clock.feed(0, 0, &[0.25; 368]).unwrap();
+        assert!(track.clock.take(0).is_some());
+        for i in 0..2 {
+            tx.send(Packet {
+                start: 400 + i * 512,
+                index: (480 + i * 512) as u64,
+                len: 512,
+                data: [-0.25; 512],
+            })
+            .unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert!(track.frame(320, deadline).unwrap().is_none());
+        assert_eq!(tx.len(), 1);
+        let resumed = track.frame(480, deadline).unwrap().unwrap();
+        assert!((resumed[80] + 0.25).abs() < 0.01);
+    }
 }
