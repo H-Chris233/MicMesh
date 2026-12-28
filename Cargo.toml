@@ -1,0 +1,31 @@
+[workspace]
+members = ["crates/micmesh-core"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "AGPL-3.0-only"
+version = "0.1.0"
+repository = "https://github.com/H-Chris233/MicMesh"
+
+[package]
+name = "micmesh"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+description = "Combine independent microphones into one local voice stream"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+cpal = "0.18.2"
+crossbeam-channel = "0.5"
+hound = "3.5"
+micmesh-core = { path = "crates/micmesh-core" }
+rubato = { version = "5.2", default-features = false }
+
+[profile.dev]
+debug = 0
+incremental = false

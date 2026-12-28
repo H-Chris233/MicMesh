@@ -1,0 +1,11 @@
+[package]
+name = "micmesh-core"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+repository.workspace = true
+description = "Streaming alignment and conservative two-microphone fusion"
+publish = false
+
+[dependencies]
+rustfft = "6.4"
