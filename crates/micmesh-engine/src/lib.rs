@@ -156,10 +156,10 @@ impl Session {
         self.cutoff = self.cutoff.max(at);
         self.next_tick = None;
         self.mixer.clear();
-        for (&id, s) in &mut self.streams {
+        for s in self.streams.values_mut() {
             s.last = None;
             s.clock.reset();
-            self.mixer.reset(id);
         }
     }
 }
+pub mod verification;
