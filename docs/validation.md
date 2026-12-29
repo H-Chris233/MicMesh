@@ -46,6 +46,20 @@ A separate two-minute [paired wake-up test](../platform/macos/lab/PacingTest.m) 
 
 A 30-second [desktop fixture](../platform/macos/lab/bridge.sh) exercised four synthetic inputs, the Rust session, 48 kHz conversion, production output ring and callback, a local pipe and a signed private host. Of 3,000 ticks, 2,997 had multiple contributors. Two readers overlapped for 1,800 ticks. Seventy-five deliberate mute ticks read as zero. All other samples matched the delivered program. Scheduled start to pipe write was 0.666 ms at p99. This excludes real audio devices and the system HAL process.
 
+### Two one-hour runs at wall-clock speed
+
+| Path and observation point | 10 ms ticks | p95 | p99 | Maximum | Over 10 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Three simulated clocks, packet processing and mixing only | 360,000 | 0.4432 ms | 0.4567 ms | 3.2180 ms | 0 |
+| Same run, scheduled start through input synthesis and mixing | 360,000 | 4.6771 ms | 5.1510 ms | 20.6612 ms | 23 |
+| Four simulated desktop inputs, scheduled start through local pipe write | 360,000 | 0.6188 ms | 0.6393 ms | 22.5575 ms | 19 |
+
+The first two rows are the same `--paced` run on `c9e82ad`. All 360,000 output frames were present, with all three channels contributing on 359,995 frames. The 60-minute desktop run used the dispatch timer and the synthetic bridge developed for `2d1cf2c`, before source-only fixture reorganization and formatting. The reorganized fixture was checked for 30 seconds as described above. These tests differ in input generation, timing method, output path and host load. They are not a controlled comparison of clock implementations.
+
+For the desktop run, 359,997 ticks had multiple contributors, the program before driver mute contained zero fully silent blocks, and readers overlapped for 216,000 ticks. The private host verified 9,000 intentional mute ticks, with **zero mismatched samples** across the complete run. A correct sample can still arrive too late for a hardware deadline. The fixture runs device callbacks on demand. It cannot establish real end-to-end latency, absence of audible dropouts, or the behavior of macOS applications that share a real driver.
+
+[Minute-by-minute counters](wall-clock.csv) are cumulative. The portable replay prints its progress before counting the current result and draining two lookahead frames, so its last progress count is one short of its final all-contributor total.
+
 ## Does the third input help?
 
 The controlled [array test](../crates/micmesh-core/tests/array.rs) uses the full signal, including lock acquisition. The best pair reached **8.814 dB SNR** and the triple reached **10.320 dB**, a 1.506 dB improvement. This is a shared broadband source with independent, equal-strength noise. A copied waveform carries no new information.
