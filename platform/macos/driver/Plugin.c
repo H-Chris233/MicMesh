@@ -20,7 +20,8 @@ static UInt64 origin;
 static double ticksPerSample;
 static _Atomic UInt32 readers, writers;
 static _Atomic uint64_t requestEpoch;
-static _Atomic bool gate;
+static _Atomic uint64_t gate;
+static _Atomic uid_t readerUID;
 static _Atomic bool active[2] = {true, true};
 
 static bool device(UInt32 id) { return id == MM_INPUT_DEVICE || id == MM_WRITER_DEVICE; }
@@ -186,7 +187,7 @@ static void retire(Client *c, UInt32 n) {
     c->starts -= n;
     _Atomic UInt32 *count = writer(c->device) ? &writers : &readers;
     if (atomic_fetch_sub(count, n) == n) {
-        atomic_store(&gate, false);
+        atomic_store(&gate, 0);
         MMInvalidate(&bus);
     }
 }
@@ -229,10 +230,12 @@ static OSStatus runIO(AudioServerPlugInDriverRef d, UInt32 dev, UInt32 id, bool 
                 goto end;
         }
         if (!before) {
-            atomic_store(&gate, false);
+            atomic_store(&gate, 0);
             MMInvalidate(&bus);
-            if (!writer(dev))
+            if (!writer(dev)) {
+                atomic_store(&readerUID, c->uid);
                 atomic_fetch_add(&requestEpoch, 1);
+            }
         }
         c->starts++;
         if (writer(dev))
@@ -511,6 +514,12 @@ static OSStatus getData(AudioServerPlugInDriverRef d, UInt32 id, pid_t pid,
                         : a->mSelector == MM_VERSION  ? MM_PROTOCOL
                         : a->mSelector == MM_GATE     ? atomic_load(&gate)
                                                       : atomic_load(&readers);
+        if (a->mSelector == MM_REQUESTS && value != 0) {
+            // A different login's request must not activate this user's microphones.
+            uid_t caller;
+            if (!userFor(pid, &caller) || caller != atomic_load(&readerUID))
+                value = 0;
+        }
         *(CFNumberRef *)data = CFNumberCreate(NULL, kCFNumberSInt64Type, &value);
         *written = size;
         return noErr;
@@ -575,19 +584,21 @@ static OSStatus setData(AudioServerPlugInDriverRef d, UInt32 id, pid_t pid,
         return noErr;
     case MM_GATE: {
         CFNumberRef v = *(const CFNumberRef *)data;
-        int instruction = 0;
+        int64_t instruction = 0;
         if (!v || CFGetTypeID(v) != CFNumberGetTypeID() ||
-            !CFNumberGetValue(v, kCFNumberIntType, &instruction) ||
-            (instruction != 0 && instruction != 1))
+            !CFNumberGetValue(v, kCFNumberSInt64Type, &instruction) || instruction < 0)
             return kAudioHardwareIllegalOperationError;
         OSStatus result = kAudioHardwareIllegalOperationError;
         pthread_mutex_lock(&control);
         for (Client *c = clients; c; c = c->next) {
             if (c->pid == pid && writer(c->device) && c->starts) {
-                atomic_store(&gate, false);
+                atomic_store(&gate, 0);
                 MMInvalidate(&bus);
-                if (instruction && atomic_load(&readers) > 0)
-                    atomic_store(&gate, true);
+                // The last consumer may have closed and another one opened
+                // while the desktop process was starting its audio unit.
+                if (instruction && atomic_load(&readers) > 0 &&
+                    (uint64_t)instruction == atomic_load(&requestEpoch))
+                    atomic_store(&gate, (uint64_t)instruction);
                 result =
                     instruction && !atomic_load(&gate) ? kAudioHardwareIllegalOperationError : noErr;
                 break;

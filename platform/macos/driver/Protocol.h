@@ -18,7 +18,8 @@ enum {
     MM_GENERATION = 'mmgn',
     MM_GATE = 'mmgt',
     MM_VERSION = 'mmvr',
-    MM_PROTOCOL = 1
+    // Gate writes carry the first-reader generation. Zero always closes.
+    MM_PROTOCOL = 2
 };
 static inline AudioStreamBasicDescription MMFormat(void) {
     return (AudioStreamBasicDescription){.mSampleRate = 48000,

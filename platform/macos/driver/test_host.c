@@ -98,10 +98,18 @@ int main(int argc, char **argv) {
     ok((*d)->StartIO(d, MM_INPUT_DEVICE, 1));
     assert(property(MM_INPUT_DEVICE, MM_GENERATION) != generation);
     assert(!property(MM_WRITER_DEVICE, MM_GATE));
-    ok(gate(1, getpid()));
+    assert(gate(generation, getpid()) != noErr);
+    assert(!property(MM_WRITER_DEVICE, MM_GATE));
+    io(3, true, start - MM_LEAD, 480, source);
+    int current = property(MM_INPUT_DEVICE, MM_GENERATION);
+    ok(gate(current, getpid()));
+    assert(property(MM_WRITER_DEVICE, MM_GATE) == current);
     io(1, false, start, 480, first);
     for (int i = 0; i < 480; i++)
         assert(first[i] == 0);
+    io(3, true, start - MM_LEAD, 480, source);
+    io(1, false, start, 480, first);
+    assert(!memcmp(first, source, sizeof(first)));
     ok((*d)->RemoveDeviceClient(d, MM_WRITER_DEVICE, &w));
     io(1, false, start, 480, first);
     for (int i = 0; i < 480; i++)
@@ -109,5 +117,5 @@ int main(int argc, char **argv) {
     ok((*d)->RemoveDeviceClient(d, MM_INPUT_DEVICE, &a));
     ok((*d)->RemoveDeviceClient(d, MM_INPUT_DEVICE, &b));
     assert(property(MM_INPUT_DEVICE, MM_REQUESTS) == 0);
-    puts("PASS: private host / writer identity / two readers / wrap / mute / reconnect / removal");
+    puts("PASS: private host / writer identity / two readers / wrap / mute / stale handshake / reconnect / removal");
 }
