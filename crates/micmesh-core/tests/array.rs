@@ -158,3 +158,76 @@ fn walking_between_areas_moves_the_reference() {
         }
     }
 }
+
+#[test]
+fn unrelated_talkers_cannot_bridge_through_a_doorway_mic() {
+    for wall in [false, true] {
+        let mut mixer = ArrayMixer::new();
+        for id in 1..=3 {
+            mixer.configure(
+                id,
+                Settings {
+                    area: if wall && id != 1 { id as u32 } else { 0 },
+                    prefer: id == 1,
+                    ..Default::default()
+                },
+            );
+        }
+        for k in 0..150 {
+            let a: Frame = std::array::from_fn(|j| 0.32 * noise((k * HOP + j) as i64, 10919));
+            let b: Frame = std::array::from_fn(|j| 0.32 * noise((k * HOP + j) as i64, 222003));
+            mixer.submit(1, std::array::from_fn(|j| a[j] + b[j]));
+            mixer.submit(2, a);
+            mixer.submit(3, b);
+            if let Some(m) = mixer.advance() {
+                assert!(
+                    m.contributors < 3,
+                    "different talkers were linked via their mixture"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_loud_overloaded_input_loses_to_a_clean_pair() {
+    let mut mixer = ArrayMixer::new();
+    for id in 1..=3 {
+        mixer.configure(id, Settings::default());
+    }
+    let mut bad = 0;
+    let mut both = 0;
+    for k in 0..100 {
+        let a = synth(k, 0, 55);
+        let b = synth(k, 4, 902100);
+        let c = synth(k, 9, 821001).map(|x| (x * 8.).clamp(-1., 1.));
+        mixer.submit(1, a);
+        mixer.submit(2, b);
+        mixer.submit(3, c);
+        if let Some(o) = mixer.advance() {
+            bad += usize::from(o.reference == Some(3));
+            both += usize::from(o.contributors == 2);
+        }
+    }
+    assert_eq!(bad, 0);
+    assert!(both > 88);
+}
+
+#[test]
+fn one_fft_result_is_not_two_independent_observations() {
+    let mut mixer = ArrayMixer::new();
+    for id in 1..=2 {
+        mixer.configure(id, Settings::default());
+    }
+    let mut first = None;
+    for k in 0..15 {
+        mixer.submit(1, synth(k, 0, 14931));
+        mixer.submit(2, synth(k, 12, 852012));
+        if let Some(m) = mixer.advance()
+            && m.contributors == 2
+        {
+            first.get_or_insert(k);
+        }
+    }
+    assert!((5..9).contains(&first.unwrap()));
+}

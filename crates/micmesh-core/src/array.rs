@@ -1,7 +1,7 @@
 //! Dynamic microphone array. Mutate topology between ticks. Stable IDs and a
 //! common sample clock make input order independent of the arrival order.
 use crate::{
-    CURRENT, Frame, HOP, LOOKAHEAD, Track,
+    CURRENT, Frame, HOP, LOOKAHEAD, START, Track,
     delay::{Delay, LIMIT, N},
     power,
 };
@@ -58,7 +58,11 @@ struct Channel {
     quality: f32,
     signal: f32,
     floor: f32,
+    // Never count reusing a previous FFT result as a second observation.
     last_lag: Option<f32>,
+    locked_for: u8,
+    envelope: f32,
+    overloaded: u8,
     lag: f32,
     calibrated: f32,
     target: f32,
@@ -82,6 +86,9 @@ impl Channel {
             signal: 0.,
             floor: 1e-6,
             last_lag: None,
+            locked_for: 0,
+            envelope: 0.,
+            overloaded: 0,
             lag: 0.,
             calibrated: 1.,
             target: 0.,
@@ -100,14 +107,23 @@ impl Channel {
             self.quality = 0.;
             self.signal = 0.;
             self.last_lag = None;
+            self.locked_for = 0;
+            self.envelope = 0.;
             self.aligned.fill(0.);
             return;
         };
         self.aligned = frame;
         let p = power(&frame);
         self.signal = p;
+        self.envelope = p.max(self.envelope * 0.993);
+        self.locked_for = self.locked_for.saturating_sub(1);
         m.dbfs = 10. * (p * self.gain * self.gain).max(1e-12).log10();
         let clipped = frame.iter().filter(|x| x.abs() >= 0.999).count();
+        self.overloaded = if clipped > 3 {
+            60
+        } else {
+            self.overloaded.saturating_sub(1)
+        };
         let movement = frame.windows(2).map(|w| (w[0] - w[1]).powi(2)).sum::<f32>() / HOP as f32;
         // A slow rising floor and a fast drop track pauses. Give broad,
         // unclipped, sustained sound preference over DC and loud hum.
@@ -124,7 +140,9 @@ impl Channel {
     }
 
     fn score(&self) -> f32 {
+        let usable = if self.overloaded != 0 { 0.001 } else { 1. };
         (self.quality + 0.005 * self.signal.sqrt())
+            * usable
             * (1. + self.bias * 1.5)
             * if self.config.prefer { 1.65 } else { 1. }
     }
@@ -142,6 +160,26 @@ fn linear(db: f32) -> f32 {
 }
 fn dot(x: &Frame, y: &Frame) -> f32 {
     x.iter().zip(y).map(|(x, y)| x * y).sum::<f32>() / HOP as f32
+}
+
+fn same_source(a: &Channel, lag_a: f32, b: &Channel, lag_b: f32) -> bool {
+    const LEN: usize = 3 * HOP;
+    let span = |lag: f32| {
+        let index = (START as i32 - 2 * HOP as i32 + lag.round() as i32) as usize;
+        index..index + LEN
+    };
+    let mut xy = 0.;
+    let mut xx = 0.;
+    let mut yy = 0.;
+    for (&x, &y) in a.track.pcm[span(lag_a)]
+        .iter()
+        .zip(&b.track.pcm[span(lag_b)])
+    {
+        xy += x * y;
+        xx += x * x;
+        yy += y * y;
+    }
+    xy > 0.20 * (xx * yy).sqrt()
 }
 
 pub struct ArrayMixer {
@@ -244,6 +282,7 @@ impl ArrayMixer {
         self.challenge = None;
         for c in &mut self.channels {
             c.last_lag = None;
+            c.locked_for = 0;
             c.meter.weight = 0.;
             c.target = 0.;
             c.calibrated = 1.;
@@ -328,11 +367,13 @@ impl ArrayMixer {
             .filter(|(id, _)| *id == next)
             .map_or(1, |(_, n)| n + 1);
         self.challenge = Some((next, n));
-        Some(if a.signal < 1e-7 || n >= 10 {
-            best
-        } else {
-            old
-        })
+        Some(
+            if a.signal < 1e-7 || (a.overloaded > 0 && b.overloaded == 0) || n >= 10 {
+                best
+            } else {
+                old
+            },
+        )
     }
 
     fn render(&mut self) -> Mix {
@@ -383,6 +424,8 @@ impl ArrayMixer {
         let ref_samples = origin.aligned;
         let ref_power = origin.signal;
         let area = origin.config.area;
+        let ref_envelope = origin.envelope;
+        let mut assigned = (area != 0).then_some(area);
         for i in 0..self.channels.len() {
             if i == anchor {
                 continue;
@@ -390,33 +433,56 @@ impl ArrayMixer {
             let c = &self.channels[i];
             if !c.valid_window()
                 || c.signal < 1e-7
+                || c.overloaded != 0
                 || self.area.is_some_and(|a| a != c.config.area)
-                || area != 0 && c.config.area != 0 && c.config.area != area
+                || c.config.area != 0 && assigned.is_some_and(|tag| c.config.area != tag)
             {
                 self.channels[i].last_lag = None;
+                self.channels[i].locked_for = 0;
                 continue;
             }
-            let lag = if refresh {
-                self.delay
-                    .compare(&self.channels[anchor].spectrum, &c.spectrum)
+            let fresh = if refresh {
+                let observation = self
+                    .delay
+                    .compare(&self.channels[anchor].spectrum, &c.spectrum);
+                let old = c.last_lag;
+                self.channels[i].last_lag = observation;
+                observation
+                    .zip(old)
+                    .filter(|(a, b)| (a - b).abs() < 0.85)
+                    .map(|(a, b)| (a + b) * 0.5)
             } else {
-                c.last_lag
+                None
             };
-            let prev = c.last_lag;
-            self.channels[i].last_lag = lag;
-            let Some((new, old)) = lag.zip(prev).filter(|(x, y)| (x - y).abs() < 0.85) else {
-                self.channels[i].meter.role = Role::Unstable;
-                continue;
+            let c = &self.channels[i];
+            let tracking = c.locked_for > 0;
+            let lag = match (fresh, tracking) {
+                (Some(v), true) if (v - c.lag).abs() < 1. => 0.74 * c.lag + 0.26 * v,
+                (Some(v), _) => v,
+                (None, true) => c.lag,
+                (None, false) => {
+                    self.channels[i].meter.role = Role::Unstable;
+                    continue;
+                }
             };
-            let lag = (new + old) * 0.5;
-            let samples = self.channels[i].track.aligned(lag);
+            let samples = c.track.aligned(lag);
             let p = power(&samples);
             let corr = dot(&samples, &ref_samples) / (ref_power * p + 1e-20).sqrt();
-            if corr < 0.54
+            // Once a shared direction is established, keep averaging the
+            // independent noise between syllables. Dropping all peers on
+            // every fricative would pump the noise floor up and down.
+            // A new loud uncorrelated source revokes this immediately.
+            let quiet = ref_power < 0.22 * ref_envelope && p < 0.22 * c.envelope;
+            let previously_aligned = tracking && (lag - c.lag).abs() < 1.;
+            let credible = fresh.is_some() && corr >= 0.35;
+            if !(credible || previously_aligned && (corr >= 0.22 || quiet && corr > -0.25))
                 || !(0.24..4.0).contains(&(p / ref_power))
                 || samples.iter().filter(|x| x.abs() >= 0.999).count() > 3
             {
                 self.channels[i].meter.role = Role::Incompatible;
+                if !quiet && corr < 0.10 {
+                    self.channels[i].locked_for = 0;
+                }
                 continue;
             }
             if self.active.iter().any(|&j| {
@@ -424,6 +490,18 @@ impl ArrayMixer {
                 dot(peer, &samples) > 0.9985 * (power(peer) * p).sqrt()
             }) {
                 self.channels[i].meter.role = Role::Duplicate;
+                self.channels[i].locked_for = 0;
+                continue;
+            }
+            // A doorway mic can contain A+B even though A and B share
+            // nothing. Require direct agreement with every active peer
+            // across three hops before trusting this transitive link.
+            if self.active[1..].iter().any(|&j| {
+                let peer = &self.channels[j];
+                let stable_quiet = previously_aligned && quiet && peer.locked_for > 0;
+                !stable_quiet && !same_source(c, lag, peer, peer.lag)
+            }) {
+                self.channels[i].meter.role = Role::Incompatible;
                 continue;
             }
             // Confirm a rotating non-reference edge. If two devices are
@@ -439,6 +517,7 @@ impl ArrayMixer {
                         .is_some_and(|v| (v - delta).abs() > 1.5)
                 {
                     self.channels[i].last_lag = None;
+                    self.channels[i].locked_for = 0;
                     self.channels[i].meter.role = Role::Incompatible;
                     continue;
                 }
@@ -446,7 +525,16 @@ impl ArrayMixer {
             let c = &mut self.channels[i];
             c.lag = lag;
             c.aligned = samples;
-            c.calibrated = 0.93 * c.calibrated + 0.07 * (ref_power / p).sqrt().clamp(0.5, 2.);
+            if credible {
+                c.locked_for = 60;
+                if corr > 0.55 {
+                    c.calibrated =
+                        0.93 * c.calibrated + 0.07 * (ref_power / p).sqrt().clamp(0.5, 2.);
+                }
+            }
+            if c.config.area != 0 {
+                assigned = Some(c.config.area);
+            }
             c.meter.lag = Some(lag);
             c.meter.group = Some(id);
             c.meter.role = Role::Fused;

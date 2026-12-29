@@ -1,0 +1,15 @@
+[package]
+name = "micmesh-quality"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+anyhow = "1"
+hound = "3.5"
+micmesh-core = { path = "../../crates/micmesh-core" }
+sherpa-onnx = "=2.0.4"

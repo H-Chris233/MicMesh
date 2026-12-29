@@ -60,3 +60,54 @@ fn late_start_never_blocks_first_input_or_resets_timestamp() {
         assert_eq!(s.tick(t * 160).unwrap().unwrap().contributors, 0);
     }
 }
+
+/// Late wireless capture, then a quarter-second hole. The fast clock stays
+/// authoritative. Both streams use synthetic, sample-identifiable signals.
+#[test]
+fn delayed_wireless_stream_and_loss_do_not_interrupt_the_other_clock() {
+    let mut s = Session::default();
+    let first = s.connect(1, RATE, Default::default()).unwrap();
+    let late = s.connect(2, 48000, Default::default()).unwrap();
+    let mut dropped = 0;
+    let mut restored = 0;
+    let mut issued = 0;
+    for callback in 0..1005 {
+        let time = callback * HOP as i64;
+        let v = 0.05 + 0.0002 * callback as f32;
+        s.feed(first, time as u64, time, &[v; HOP]).unwrap();
+        if callback >= 98 && !(400..425).contains(&callback) {
+            s.feed(
+                late,
+                3 * (time - 98 * HOP as i64) as u64,
+                time,
+                &[-v; HOP * 3],
+            )
+            .unwrap();
+        }
+        if callback < 5 {
+            continue;
+        }
+        let now = callback - 5;
+        let mix = s.tick(now * HOP as i64).unwrap();
+        let wanted = 0.05 + 0.0002 * now as f32;
+        assert!((s.monitor(1).unwrap()[80] - wanted).abs() < 0.0001);
+        if now < 98 || (400..425).contains(&now) {
+            assert!(s.monitor(2).is_none());
+            dropped += usize::from(now >= 400);
+        }
+        if now >= 425 {
+            let sample = s.monitor(2).unwrap()[80];
+            assert!((sample + wanted).abs() < 0.0001, "tick {now} {sample}");
+            restored += 1;
+        }
+        if let Some(m) = mix {
+            assert_eq!(m.reference, Some(1));
+            assert!((m.samples[80] - (wanted - 0.0004)).abs() < 0.0001);
+            issued += 1;
+        }
+    }
+    assert_eq!(
+        (dropped, restored, issued + s.finish().count()),
+        (25, 575, 1000)
+    );
+}

@@ -3,3 +3,5 @@
 *.pcm
 .DS_Store
 /apps/desktop/target/
+/tools/quality/target/
+/crates/micmesh-speaker/target/
