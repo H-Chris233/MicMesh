@@ -1,78 +1,75 @@
 # MicMesh
 
-[![CI](https://github.com/H-Chris233/MicMesh/actions/workflows/ci.yml/badge.svg)](https://github.com/H-Chris233/MicMesh/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [Builds](https://github.com/H-Chris233/MicMesh/actions/workflows/ci.yml) · [Benchmarks](docs/validation.md) · [AGPL-3.0-only](LICENSE)
 
-**Two independent microphones, one local voice stream.** MicMesh is an experimental Rust library and CLI for combining a pair of microphones that hear the same person. Try a laptop mic and a USB mic. Put the better one first.
+**One voice stream from the microphones you already have.** MicMesh follows a voice across inputs and combines microphones that hear the same sound. Its first use cases are dictation and video calls. Audio processing stays local.
 
-MicMesh tracks each device clock, checks whether the signals agree, and aligns the second waveform before mixing. When the evidence is weak, the primary plays alone. All processing runs locally.
+**0.8.0-alpha.1 development build.** The Rust engine and CLI run on macOS, Linux and Windows. The Mac menu bar and GPUI console can be tried without a microphone. The Core Audio virtual input is experimental. System installation, application-to-application delivery, hardware latency and notarization are still open.
 
-## Try it without microphones
+![MicMesh GPUI console with four synthetic inputs and three contributors](docs/media/console.png)
 
-Install stable Rust. On Debian or Ubuntu, install `pkg-config` and `libasound2-dev` for ALSA.
+## Try it without recording
+
+Use stable Rust. On Debian or Ubuntu install `pkg-config` and `libasound2-dev`. On macOS, install the Xcode command-line tools. Run the following from the checkout.
 
 ```sh
-git clone https://github.com/H-Chris233/MicMesh.git
-cd MicMesh
-cargo run --locked --release -- demo
+cargo run --release --locked -- demo
+cargo run --release --locked -p micmesh-engine --example replay -- 120 3
 ```
 
-The demo generates a broadband source with a 37-sample delay and independent, equal-strength noise. It measures the result against the clean source. A typical run on Apple Silicon produced the following result.
+The first command measures a synthetic pair against a known source. The second drives three independent clocks through the session for 120 simulated seconds. Neither accesses a device.
 
-```text
-MicMesh  /  synthetic broadband source + independent noise
-Delay       37.00 samples  (injected 37)
-Blended     195 of 200 frames
-SNR gain    +2.84 dB vs better input
+On macOS 13 or later with Metal and Python 3, build two local apps and check the packaging without installing anything.
+
+```sh
+platform/macos/build.sh --check-package
+open "target/macos/MicMesh Demo.app"
 ```
 
-This is a favorable synthetic case. Speech recognition, moving speakers and real rooms still need evaluation. Shared noise may yield no benefit, and mismatched levels or acoustic paths can make the result worse.
+The demo forces synthetic inputs and never reads personal preferences. Compare **自适应融合** (adaptive fusion) and **单麦择优** (select one), adjust gain, exclude a microphone or lock a room. Closing the window leaves the engine in the menu bar. Quit from that menu.
+
+[Mac setup and recovery](platform/macos/README.md) covers the separate system app, verification, signing and removal. Do not install the ad-hoc driver for everyday use.
 
 ## Use the CLI
 
 ```sh
 cargo install --locked --path .
 micmesh list
-micmesh record 'PRIMARY_ID' 'AUXILIARY_ID' --seconds 15 -o voice.wav
-micmesh mix primary.wav auxiliary.wav -o combined.wav
+micmesh mix a.wav b.wav c.wav -o combined.wav
+micmesh mix a.wav b.wav -o - > combined.pcm
 ```
 
-- **list** prints a device ID and name on each line. Copy the first field, including the host prefix.
-- **record** requests access to the two selected inputs. Both need to start. Each device uses its native default format, downmixed to mono. During capture a missing device falls back to the other one. If neither delivers a frame, the output contains silence for that tick.
-- **mix** reads two equal-length mono 16 kHz WAVs on a common clock. It accepts 16/24/32-bit integer PCM and 32-bit float. Align the starts to within 18 ms. File mode skips the live clock controller.
-- Output is 16 kHz mono 16-bit PCM. Existing files are preserved. Use `-o -` for headerless signed little-endian PCM on stdout. Diagnostics go to stderr. Only the resulting stream is written. The CLI has no network service or virtual audio driver.
+`mix` takes one or more equal-length, synchronized 16 kHz mono WAVs (16/24/32-bit PCM or float32). A pair uses the original two-channel mixer for reproducibility. Three or more tracks use the adaptive array. The CLI refuses to replace existing WAVs. `-o -` sends signed 16-bit little-endian mono PCM to stdout. Shell redirection controls its own destination.
 
-## How it works
+The following command **opens the selected microphones and writes a recording**. Supply actual IDs from `list` only with permission to record.
 
-| Stage | Implementation |
+```sh
+micmesh record 'INPUT_ID' 'SECOND_ID' 'THIRD_ID' --seconds 10 -o take.wav
+```
+
+`record` accepts one or more distinct inputs. The first available source starts the timeline. Other devices can join while recording. Monitor stderr for unavailable inputs. Desktop privacy controls do not govern independent CLI processes.
+
+## Desktop behavior
+
+- First launch starts disabled. After explicit enablement, physical capture follows client demand. Enabling prewarming in the console keeps devices open. Samples recorded before a fresh request are discarded.
+- Built-in and USB inputs join automatically. Bluetooth, Continuity, virtual and unknown inputs require opt-in. Aggregate inputs and MicMesh's own endpoints stay excluded.
+- Both adaptive fusion and single-source selection listen to eligible inputs. Use **排除设备** to stop capturing an individual source. A locked, unavailable room produces silence.
+- Solo monitoring uses an independently routed, recognized headphone output. Changing route or closing the console stops monitoring. Global mute releases the inputs and invalidates queued audio.
+- Optional speaker matching is off by default. Natural following biases selection. Strict mode delays audio by 1.15 seconds and only releases approved segments. It can drop an entire short phrase, accept a replay or pass another person talking at the same time. Never rely on it for privacy or authentication.
+
+## Implementation
+
+| Layer | Responsibility |
 | --- | --- |
-| Capture | [CPAL callbacks](src/capture.rs) downmix into bounded queues. They never wait on the other input or write audio to disk. |
-| Clock tracking | [Per-device controller](src/clock.rs) compares produced samples against host time and steers an asynchronous Rubato sinc resampler within ±1,000 ppm. Missing packets reset that track. |
-| Acoustic alignment | [Band-limited generalized cross-correlation](crates/micmesh-core/src/delay.rs) uses partial PHAT whitening, an 80 ms history and a ±18 ms search. Ambiguous peaks are rejected. |
-| Fusion | [Mixer](crates/micmesh-core/src/lib.rs) checks successive estimates, interpolates fractional delays and uses a covariance-based weight capped at 50%. |
+| [Capture](crates/micmesh-capture/src/lib.rs) | CPAL callbacks downmix into bounded queues. No disk or model operations run inside callbacks. |
+| [Session](crates/micmesh-engine/src/lib.rs) | Stream generations, privacy boundaries, a monotonic 16 kHz timeline, per-device drift correction via Rubato. |
+| [Array](crates/micmesh-core/src/array.rs) | Band-limited lag estimation, direct agreement between peers, fractional alignment, gain calibration and nonnegative covariance weights. |
+| [Console](apps/desktop/src) | A native menu, a separate GPUI window, local settings, background capture and an optional speaker worker. |
+| [Core Audio](platform/macos/driver) | A visible 48 kHz input, a hidden writer and a time-indexed ring with independent reads. |
 
-Clock drift and acoustic delay are separate problems. The controller corrects slow timing errors. The mixer follows the residual sample offset. The core buffers 20 ms of lookahead and the CLI gives capture a shared 120 ms deadline. Actual end-to-end latency also depends on the device and host.
+The mixer advances in 160-sample hops with 20 ms lookahead. The acoustic search covers ±18 ms after clock correction. Full device latency includes capture, resampling, scheduling and delivery. Shared playback can be mistaken for speech. There is no echo canceller.
 
-## Embed the core
-
-`micmesh-core` has no device or filesystem dependency. Feed synchronized pairs of 160-sample normalized mono frames. Use `None` for a missing tick. Drain the two-frame lookahead at EOF.
-
-```rust
-use micmesh_core::{Frame, Mixer};
-
-fn fuse(input: impl Iterator<Item = (Frame, Frame)>, mut emit: impl FnMut(Frame)) {
-    let mut mixer = Mixer::new();
-    for (a, b) in input {
-        if let Some(output) = mixer.push(Some(&a), Some(&b)) {
-            emit(output.samples);
-        }
-    }
-    for output in mixer.finish() {
-        emit(output.samples);
-    }
-}
-```
+The [validation report](docs/validation.md) separates synthetic, recorded-array and host tests. An additional microphone improved a controlled noise benchmark. Its benefit over the best pair varied across Mandarin recognition trials.
 
 ## Development
 
@@ -82,6 +79,4 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
 ```
 
-Tests use generated signals only. The current two-input experiment assumes comparable voice levels and a common source. It cannot identify a speaker or distinguish shared playback from desired speech. The next benchmarks are paired speech recognition, moving sources and device interruptions. Larger arrays, automatic room selection and a system virtual microphone are future work.
-
-[GNU Affero General Public License v3.0 only](LICENSE)
+[macOS checks](platform/macos/README.md) · [Offline quality tools](tools/quality/README.md) · [Third-party notices](THIRD_PARTY.md)
