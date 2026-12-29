@@ -1,0 +1,50 @@
+[package]
+name = "micmesh-desktop"
+version = "0.8.0-alpha.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Keep native GUI dependencies out of CLI-only installs.
+[workspace]
+resolver = "3"
+
+[dependencies]
+anyhow = "1"
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+crossbeam-channel = "0.5"
+
+[build-dependencies]
+cc = "1"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+debug = 0
+strip = "debuginfo"
+
+[dependencies.micmesh-engine]
+path = "../../crates/micmesh-engine"
+[dependencies.micmesh-capture]
+path = "../../crates/micmesh-capture"
+[dependencies.micmesh-core]
+path = "../../crates/micmesh-core"
+[dependencies.rubato]
+version = "5.2.0"
+default-features = false
+[dependencies.rustfft]
+version = "6.4"
+
+[dependencies.micmesh-speaker]
+path = "../../crates/micmesh-speaker"
+optional = true
+
+[features]
+default = []
+voice = ["dep:micmesh-speaker"]
+visual-test = ["gpui/test-support", "gpui_platform/test-support"]
