@@ -62,7 +62,11 @@ install -m 755 apps/desktop/target/release/micmesh-desktop "$app/Contents/MacOS/
 cp "$native/Info.plist" "$app/Contents/"
 cp "$scratch/MicMesh.icns" LICENSE "$app/Contents/Resources/"
 if [[ -f THIRD_PARTY.md ]]; then cp THIRD_PARTY.md "$app/Contents/Resources/"; fi
-if [[ -f "$out/Notices.txt" ]]; then cp "$out/Notices.txt" "$app/Contents/Resources/"; fi
+notices=(tools/notices/collect.py "$scratch/Notices.txt")
+if [[ "$voice" == yes ]]; then notices+=(--voice); fi
+python3 "${notices[@]}"
+cp "$scratch/Notices.txt" "$app/Contents/Resources/"
+cp "$scratch/Notices.txt" "$out/Notices.txt"
 ditto "$app" "$demo"
 info="$demo/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string org.micmesh.desktop.demo "$info"
