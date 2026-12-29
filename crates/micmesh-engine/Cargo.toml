@@ -1,0 +1,13 @@
+[package]
+name = "micmesh-engine"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "MicMesh device clocks and session policy"
+publish = false
+
+[dependencies]
+anyhow = "1"
+micmesh-core = { path = "../micmesh-core" }
+rubato = { version = "5.2", default-features = false }

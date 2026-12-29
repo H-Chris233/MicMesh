@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
-mod capture;
-mod clock;
 mod demo;
+mod live;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
-use micmesh_core::{Frame, HOP, Mixer, Mode, Output, RATE};
+use micmesh_core::{
+    Frame, HOP, Mixer, Mode, Output, RATE,
+    array::{ArrayMixer, Settings},
+};
 use std::{
     fs::File,
     io::{BufReader, BufWriter, Write},
@@ -26,17 +28,19 @@ enum Command {
     Demo,
     /// Print the input device IDs available to this process.
     List,
-    /// Combine two synchronized mono 16 kHz WAV files. Use - for raw s16le stdout.
+    /// Combine synchronized mono 16 kHz WAV files. Use - for raw s16le stdout.
     Mix {
         primary: PathBuf,
         auxiliary: PathBuf,
+        others: Vec<PathBuf>,
         #[arg(short, long)]
         output: PathBuf,
     },
-    /// Capture two device IDs from list. Use - for raw s16le stdout.
+    /// Capture device IDs from list. Use - for raw s16le stdout.
     Record {
         primary: String,
         auxiliary: String,
+        others: Vec<String>,
         #[arg(short, long)]
         output: PathBuf,
         /// Duration in seconds, up to the WAV size limit.
@@ -48,20 +52,36 @@ enum Command {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Demo => demo::run(),
-        Command::List => capture::list(),
+        Command::List => {
+            for d in micmesh_capture::inputs()? {
+                println!("{}\t{}", d.id, d.name);
+            }
+            Ok(())
+        }
         Command::Mix {
             primary,
             auxiliary,
+            others,
             output,
-        } => mix(&primary, &auxiliary, &output),
+        } => {
+            if others.is_empty() {
+                mix(&primary, &auxiliary, &output)
+            } else {
+                let mut files = vec![primary, auxiliary];
+                files.extend(others);
+                mix_many(files, &output)
+            }
+        }
         Command::Record {
             primary,
             auxiliary,
+            others,
             seconds,
             output,
         } => {
-            ensure!(primary != auxiliary, "choose two different device IDs");
-            capture::record([&primary, &auxiliary], seconds, &output)
+            let mut ids = vec![primary, auxiliary];
+            ids.extend(others);
+            live::record(ids, seconds, &output)
         }
     }
 }
@@ -107,16 +127,29 @@ impl Sink {
         })
     }
 
+    fn write_array(&mut self, m: micmesh_core::array::Mix) -> Result<()> {
+        let category = match (m.reference, m.contributors) {
+            (None, _) => 3,
+            (Some(_), n) if n > 1 => 1,
+            (Some(0), _) => 0,
+            _ => 2,
+        };
+        self.write_frame(category, m.samples)
+    }
     fn write(&mut self, o: Output) -> Result<()> {
-        self.counts[match o.mode {
+        let category = match o.mode {
             Mode::Primary => 0,
             Mode::Blended { .. } => 1,
             Mode::Auxiliary => 2,
             Mode::Gap => 3,
-        }] += 1;
+        };
+        self.write_frame(category, o.samples)
+    }
+    fn write_frame(&mut self, category: usize, samples: Frame) -> Result<()> {
+        self.counts[category] += 1;
         let n = self.left.min(HOP as u64) as usize;
         self.left -= n as u64;
-        for x in &o.samples[..n] {
+        for x in &samples[..n] {
             let s = (x * 32768.).round() as i16;
             match &mut self.output {
                 Destination::Wav(w) => w.write_sample(s)?,
@@ -133,6 +166,9 @@ impl Sink {
         for o in mixer.finish() {
             self.write(o)?;
         }
+        self.finalize()
+    }
+    fn finalize(self) -> Result<()> {
         match self.output {
             Destination::Wav(w) => w.finalize()?,
             Destination::Pipe(mut w) => w.flush()?,
@@ -197,4 +233,29 @@ fn mix(primary: &Path, auxiliary: &Path, output: &Path) -> Result<()> {
         }
     }
     sink.finish(mixer)
+}
+fn mix_many(files: Vec<PathBuf>, path: &Path) -> Result<()> {
+    let mut readers = files.iter().map(|p| open(p)).collect::<Result<Vec<_>>>()?;
+    let len = readers[0].duration();
+    ensure!(
+        len > 0 && readers.iter().all(|r| r.duration() == len),
+        "WAVs must be nonempty and have the same duration"
+    );
+    let mut sink = Sink::new(path, len.into())?;
+    let mut mixer = ArrayMixer::new();
+    for i in 0..readers.len() {
+        mixer.configure(i as u64, Settings::default());
+    }
+    for _ in (0..len).step_by(HOP) {
+        for (i, r) in readers.iter_mut().enumerate() {
+            mixer.submit(i as u64, read(r)?);
+        }
+        if let Some(m) = mixer.advance() {
+            sink.write_array(m)?;
+        }
+    }
+    for m in mixer.finish() {
+        sink.write_array(m)?;
+    }
+    sink.finalize()
 }

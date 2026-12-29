@@ -1,0 +1,15 @@
+[package]
+name = "micmesh-capture"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CPAL capture adapter for MicMesh"
+publish = false
+
+[dependencies]
+anyhow = "1"
+cpal = "0.18.2"
+crossbeam-channel = "0.5"
+micmesh-core = { path = "../micmesh-core" }
+micmesh-engine = { path = "../micmesh-engine" }

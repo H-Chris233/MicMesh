@@ -52,18 +52,52 @@ impl Clock {
         self.head.map(|h| h.max(self.valid_from))
     }
 
+    pub fn ppm(&self) -> f64 {
+        self.correction * 1e6
+    }
+
+    pub fn reset(&mut self) {
+        self.converter.reset();
+        self.output.clear();
+        self.input.clear();
+        self.head = None;
+        self.next = 0;
+    }
+
+    pub fn discontinuous(&self, index: u64, at: i64) -> bool {
+        self.head.is_some_and(|h| {
+            index != self.next
+                || (h as f64
+                    + self.delay as f64
+                    + self.output.len() as f64
+                    + self.input.len() as f64 * self.ratio
+                    - at as f64)
+                    .abs()
+                    > RATE as f64 * 0.1
+        })
+    }
+
     pub fn feed(&mut self, index: u64, at: i64, data: &[f32]) -> Result<()> {
-        let predicted = self.head.map_or(at, |h| h + self.delay) as f64
+        let predicted = self
+            .head
+            .map_or(at as f64, |h| h as f64 + self.delay as f64)
             + self.output.len() as f64
             + self.input.len() as f64 * self.ratio;
         let error = (predicted - at as f64) / RATE as f64;
-        if self.head.is_none() || index != self.next || error.abs() > 0.1 {
+        ensure!(
+            at.unsigned_abs() < i64::MAX as u64 / 2
+                && index.checked_add(data.len() as u64).is_some(),
+            "invalid packet position"
+        );
+        if self.head.is_none() || self.discontinuous(index, at) {
             self.converter.reset();
             self.input.clear();
             self.output.clear();
+            if self.head.is_some() {
+                self.correction = 0.;
+            }
             self.head = Some(at - self.delay);
             self.valid_from = at;
-            self.correction = 0.;
         } else {
             // Smooth timestamp jitter over ~1 second. Remove phase error over
             // ~6 seconds, keeping the trim safely inside the resampler range.
@@ -72,7 +106,10 @@ impl Clock {
             self.correction = self.correction.clamp(-0.001, 0.001);
         }
         self.next = index + data.len() as u64;
-        self.input.extend(data);
+        self.input.extend(
+            data.iter()
+                .map(|&x| if x.is_finite() { x.clamp(-1., 1.) } else { 0. }),
+        );
         self.converter
             .as_adjustable()
             .unwrap()

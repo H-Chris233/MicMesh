@@ -434,22 +434,42 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "micmesh"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
- "cpal",
  "crossbeam-channel",
  "hound",
+ "micmesh-capture",
  "micmesh-core",
- "rubato",
+ "micmesh-engine",
+]
+
+[[package]]
+name = "micmesh-capture"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "crossbeam-channel",
+ "micmesh-core",
+ "micmesh-engine",
 ]
 
 [[package]]
 name = "micmesh-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rustfft",
+]
+
+[[package]]
+name = "micmesh-engine"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "micmesh-core",
+ "rubato",
 ]
 
 [[package]]

@@ -2,3 +2,4 @@
 *.wav
 *.pcm
 .DS_Store
+/apps/desktop/target/

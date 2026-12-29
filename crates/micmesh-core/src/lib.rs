@@ -1,8 +1,9 @@
-//! Two mono inputs on one sample clock, one mono output. No device or file I/O.
+//! Synchronized mono inputs on one sample clock, one mono output. No device or file I/O.
 //! Push one pair per 10 ms tick. Pass None for a missing microphone. Call
 //! [Mixer::finish] at EOF to recover the lookahead without a silent tail.
 #![forbid(unsafe_code)]
 
+pub mod array;
 mod delay;
 use delay::Delay;
 

@@ -1,11 +1,12 @@
 [workspace]
-members = ["crates/micmesh-core"]
+members = ["crates/micmesh-core", "crates/micmesh-engine", "crates/micmesh-capture"]
+exclude = ["apps/desktop"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
 license = "AGPL-3.0-only"
-version = "0.1.0"
+version = "0.2.0"
 repository = "https://github.com/H-Chris233/MicMesh"
 
 [package]
@@ -20,11 +21,11 @@ publish = false
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-cpal = "0.18.2"
 crossbeam-channel = "0.5"
 hound = "3.5"
 micmesh-core = { path = "crates/micmesh-core" }
-rubato = { version = "5.2", default-features = false }
+micmesh-capture = { path = "crates/micmesh-capture" }
+micmesh-engine = { path = "crates/micmesh-engine" }
 
 [profile.dev]
 debug = 0
