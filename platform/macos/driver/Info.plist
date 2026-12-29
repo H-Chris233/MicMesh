@@ -5,8 +5,8 @@
   <key>CFBundleExecutable</key><string>MicMesh</string>
   <key>CFBundleName</key><string>MicMesh</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
-  <key>CFBundleShortVersionString</key><string>0.3.0</string>
-  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleShortVersionString</key><string>0.8.0</string>
+  <key>CFBundleVersion</key><string>801</string>
   <key>CFPlugInFactories</key><dict>
     <key>C3CEEA9E-08C6-48FE-BFFD-B6E140ED1D2E</key><string>MicMesh_Create</string>
   </dict>

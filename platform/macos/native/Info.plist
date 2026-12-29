@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>org.micmesh.desktop</string>
+  <key>CFBundleExecutable</key><string>MicMesh</string>
+  <key>CFBundleName</key><string>MicMesh</string>
+  <key>CFBundleDisplayName</key><string>MicMesh</string>
+  <key>CFBundleIconFile</key><string>MicMesh.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.8.0</string>
+  <key>CFBundleVersion</key><string>801</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>LSMultipleInstancesProhibited</key><true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>MicMesh 在本机处理你允许的麦克风，为听写和会议提供一路语音。默认只在有应用使用时收音。</string>
+  <key>NSHumanReadableCopyright</key><string>MicMesh contributors · AGPL-3.0-only</string>
+</dict>
+</plist>

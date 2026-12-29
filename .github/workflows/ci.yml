@@ -21,3 +21,29 @@ jobs:
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo +stable test --locked --workspace
+      - name: Replay three independent input clocks
+        run: cargo +stable run --locked --release -p micmesh-engine --example replay -- 120 3
+
+  desktop:
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      CARGO_INCREMENTAL: "0"
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install stable toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - name: Check desktop and offline tools
+        run: |
+          cargo fmt --manifest-path apps/desktop/Cargo.toml --check
+          cargo fmt --manifest-path tools/quality/Cargo.toml --check
+          cargo fmt --manifest-path crates/micmesh-speaker/Cargo.toml --check
+          cargo clippy --manifest-path apps/desktop/Cargo.toml --locked --all-targets --features visual-test -- -D warnings
+          cargo test --manifest-path apps/desktop/Cargo.toml --locked --features visual-test
+      - name: Validate the driver, local bundle and package without installing
+        run: |
+          platform/macos/build.sh --check-package
+          platform/macos/test-recovery.sh
