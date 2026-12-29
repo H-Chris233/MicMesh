@@ -279,3 +279,76 @@ fn demo_never_starts_physical_io() {
     assert!(r.live.is_empty());
     assert_eq!(r.state.state, RunState::Muted);
 }
+
+#[cfg(all(feature = "visual-test", debug_assertions))]
+#[test]
+fn console_clicks_publish_settings_and_guard_prewarming() {
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
+    let mut r = active();
+    let (commands, rx) = unbounded();
+    let latest = Arc::new(RwLock::new(r.state.clone()));
+    let hub = Hub {
+        commands,
+        latch: Default::default(),
+        latest: latest.clone(),
+        stop: Default::default(),
+        demo: true,
+    };
+    let mut app = TestAppContext::single();
+    let (_, cx) = app.add_window_view(|_, _| crate::ui::Console::new(hub, false));
+    cx.simulate_resize(size(px(928.), px(616.)));
+    cx.run_until_parked();
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let position = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("no button {id}"))
+            .center();
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        cx.simulate_click(position, Modifiers::none());
+        cx.run_until_parked();
+    };
+    let apply = |cx: &mut VisualTestContext, r: &mut Runtime| {
+        let cmd = rx.try_recv().expect("button did not send its command");
+        assert!(r.act(cmd));
+        assert!(rx.is_empty());
+        r.reconcile();
+        *latest.write().unwrap() = r.state.clone();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    click(cx, "toggle");
+    apply(cx, &mut r);
+    assert_eq!(r.state.devices[0].config.include, Some(false));
+    assert_eq!(r.state.capturing(), 3);
+    click(cx, "auto");
+    apply(cx, &mut r);
+    assert_eq!(r.state.devices[0].config.include, None);
+    assert_eq!(r.state.capturing(), 4);
+    click(cx, "plus");
+    apply(cx, &mut r);
+    assert_eq!(r.state.devices[0].config.gain, 1);
+    click(cx, "lock");
+    apply(cx, &mut r);
+    assert_eq!(r.state.prefs.locked, Some(1));
+    click(cx, "unlock-area");
+    apply(cx, &mut r);
+    assert_eq!(r.state.prefs.locked, None);
+    click(cx, "monitor");
+    apply(cx, &mut r);
+    assert_eq!(r.state.monitor, Some(1));
+    click(cx, "warm");
+    assert!(rx.is_empty(), "one click cannot keep a microphone open");
+    click(cx, "warm");
+    apply(cx, &mut r);
+    assert!(r.state.prefs.warm);
+    click(cx, "mute");
+    apply(cx, &mut r);
+    assert_eq!(r.state.capturing(), 0);
+    assert!(r.state.monitor.is_none());
+    click(cx, "voice");
+    apply(cx, &mut r);
+    for control in ["strict", "natural", "enroll", "forget"] {
+        click(cx, control);
+        assert!(rx.is_empty(), "demo must not dispatch {control}");
+    }
+}

@@ -98,10 +98,11 @@ fn button(
     selected: bool,
     enabled: bool,
     f: impl Fn(&mut Console, &mut Window) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<Div> {
     let text = text.into();
     div()
         .id(id)
+        .debug_selector(|| id.to_owned())
         .flex()
         .items_center()
         .justify_center()
@@ -115,7 +116,7 @@ fn button(
         .text_color(rgb(if selected { GREEN } else { TEXT }))
         .text_size(px(13.))
         .child(text)
-        .when(!enabled, |b| b.opacity(0.46))
+        .when(!enabled && !selected, |b| b.opacity(0.46))
         .when(enabled, |b| {
             b.cursor_pointer()
                 .hover(|s| s.bg(rgb(0x344447)))
@@ -258,10 +259,10 @@ impl Console {
         } else {
             role(d)
         };
-        let select = match pref.include {
-            Some(true) => "手动加入",
-            Some(false) => "已排除",
-            None => "自动",
+        let use_label = match pref.include {
+            Some(true) => "使用方式 · 手动加入",
+            Some(false) => "使用方式 · 已排除",
+            None => "使用方式",
         };
         let can_change = !matches!(d.kind, Transport::Own | Transport::Aggregate);
         let lock = s.prefs.locked;
@@ -364,14 +365,18 @@ impl Console {
                 ),
             )
             .child(
-                line().child(label("使用方式")).child(
+                line().child(label(use_label)).child(
                     row()
                         .child(button(
                             cx,
                             "auto",
-                            select,
+                            if pref.include.is_some() {
+                                "恢复自动"
+                            } else {
+                                "自动"
+                            },
                             pref.include.is_none(),
-                            can_change,
+                            can_change && pref.include.is_some(),
                             move |me, _| {
                                 change(
                                     me,
@@ -521,27 +526,95 @@ impl Console {
             && !s.prefs.muted
             && s.access == 1
             && s.devices.iter().any(Device::allowed);
-        col().gap_4().child(title("本地声纹")).child(label(state))
-            .child(row()
-                .child(button(cx,"natural-off","关闭",mode==Voice::Off,!listening,|me,_|me.hub.send(Action::Voice(Voice::Off))))
-                .child(button(cx,"natural","自然跟随",mode==Voice::Natural,allowed&&!listening,|me,_|me.hub.send(Action::Voice(Voice::Natural))))
-                .child(button(cx,"strict","严格本人优先",mode==Voice::Strict,allowed&&!listening,|me,_|me.hub.send(Action::Voice(Voice::Strict)))))
-            .child(label("自然跟随优先保持对话连续。严格档增加约 1.15 秒延迟，未确认的语音保持静音，短句可能整句丢失。"))
-            .child(label("录音回放或一起说话的旁人可能被放行。请勿依赖声纹保护隐私。"))
+        let modes = row().children(
+            [
+                ("natural-off", Voice::Off),
+                ("natural", Voice::Natural),
+                ("strict", Voice::Strict),
+            ]
+            .map(|(id, value)| {
+                button(
+                    cx,
+                    id,
+                    value.label(),
+                    mode == value,
+                    !listening && (allowed || value == Voice::Off),
+                    move |me, _| {
+                        me.confirm = None;
+                        me.hub.send(Action::Voice(value));
+                    },
+                )
+            }),
+        );
+        let enroll_label = if listening {
+            "取消录入"
+        } else if confirm == Some("enroll") {
+            "确认开始录音"
+        } else {
+            "录入我的声音"
+        };
+        let enroll = button(
+            cx,
+            "enroll",
+            enroll_label,
+            confirm == Some("enroll"),
+            listening || can_enroll,
+            move |me, _| {
+                if listening {
+                    me.confirm = None;
+                    me.hub.send(Action::Cancel);
+                } else if confirm == Some("enroll") {
+                    me.confirm = None;
+                    me.hub.send(Action::Enroll);
+                } else {
+                    me.confirm = Some("enroll");
+                }
+            },
+        );
+        let deleting = confirm == Some("delete");
+        let forget = button(
+            cx,
+            "forget",
+            if deleting {
+                "确认删除并静音"
+            } else {
+                "删除声纹"
+            },
+            deleting,
+            !s.demo && !listening,
+            move |me, _| {
+                if deleting {
+                    me.confirm = None;
+                    me.hub.send(Action::Forget);
+                } else {
+                    me.confirm = Some("delete");
+                }
+            },
+        );
+        let mut panel = col()
+            .gap_4()
+            .child(title("本地声纹"))
+            .child(label(state))
+            .child(modes);
+        panel=panel.child(label("自然跟随优先保持对话连续。严格档增加约 1.15 秒延迟，未确认的语音保持静音，短句可能整句丢失。"));
+        panel = panel
+            .child(label(
+                "录音回放或一起说话的旁人可能被放行。请勿依赖声纹保护隐私。",
+            ))
             .child(div().h(px(1.)).bg(rgb(BORDER)))
-            .child(title("录入与删除"))
-            .child(label("请在安静的环境中讲话 6 秒。录入时会议静音，原音不写入文件，声音特征仅保存到本机钥匙串。"))
-            .when_some(s.enrollment,|v,n|v.child(meter(n as f32/voice::ENROLL_TICKS as f32,GREEN)).child(label(if n<voice::ENROLL_TICKS{"请持续讲话…"}else{"正在分析…"})))
-            .child(row().flex_wrap()
-                .child(button(cx,"enroll",if listening{"取消录入"}else if confirm==Some("enroll"){"确认开始录音"}else{"录入我的声音"},confirm==Some("enroll"),listening||can_enroll,move|me,_|{
-                    if listening{me.confirm=None;me.hub.send(Action::Cancel);}
-                    else if confirm==Some("enroll"){me.confirm=None;me.hub.send(Action::Enroll);}
-                    else{me.confirm=Some("enroll");}
-                }))
-                .child(button(cx,"forget",if confirm==Some("delete"){"确认删除并静音"}else{"删除声纹"},false,!s.demo&&!listening,move|me,_|{
-                    if confirm==Some("delete"){me.confirm=None;me.hub.send(Action::Forget);}
-                    else{me.confirm=Some("delete");}
-                })))
+            .child(title("录入与删除"));
+        panel=panel.child(label("请在安静的环境中讲话 6 秒。录入时会议静音，原音不写入文件，声音特征仅保存到本机钥匙串。"));
+        if let Some(n) = s.enrollment {
+            let message = if n < voice::ENROLL_TICKS {
+                "请持续讲话…"
+            } else {
+                "正在分析…"
+            };
+            panel = panel
+                .child(meter(n as f32 / voice::ENROLL_TICKS as f32, GREEN))
+                .child(label(message));
+        }
+        panel.child(row().flex_wrap().child(enroll).child(forget))
     }
 }
 
