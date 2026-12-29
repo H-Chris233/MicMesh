@@ -3,7 +3,11 @@ fn main() {
     println!("cargo:rerun-if-changed={dir}");
     println!("cargo:rerun-if-changed=../../platform/macos/driver/Protocol.h");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        cc::Build::new()
+        let mut sound = cc::Build::new();
+        if std::env::var_os("CARGO_FEATURE_VISUAL_TEST").is_some() {
+            sound.define("MM_VISUAL_TEST", None);
+        }
+        sound
             .file(format!("{dir}/Sound.c"))
             .flag("-Wno-unused-parameter")
             .flag("-std=gnu11")
@@ -14,6 +18,7 @@ fn main() {
         }
         shell
             .file(format!("{dir}/Shell.m"))
+            .file(format!("{dir}/Pacing.m"))
             .flag("-Wno-unused-parameter")
             .flag("-fobjc-arc")
             .compile("shell");

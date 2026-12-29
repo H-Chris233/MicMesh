@@ -27,12 +27,15 @@ static AudioDeviceID findUID(CFStringRef uid) {
     addr.mSelector = kAudioHardwarePropertyTranslateBundleIDToPlugIn;
     size = sizeof(plugin);
     if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, sizeof(bundle), &bundle, &size,
-                                   &plugin) || !plugin || size != sizeof(plugin))
+                                   &plugin) ||
+        !plugin || size != sizeof(plugin))
         return 0;
     addr.mSelector = kAudioPlugInPropertyTranslateUIDToDevice;
     size = sizeof(dev);
     return AudioObjectGetPropertyData(plugin, &addr, sizeof(uid), &uid, &size, &dev) ||
-                   size != sizeof(dev) ? 0 : dev;
+                   size != sizeof(dev)
+               ? 0
+               : dev;
 }
 static bool readValue(UInt32 id, UInt32 selector, UInt32 scope, void *out, UInt32 size) {
     AudioObjectPropertyAddress a = {selector, scope, 0};
@@ -162,6 +165,12 @@ void mm_feed_close(Feed *f) {
     if (!f)
         return;
     atomic_store(&f->invalid, true);
+#ifdef MM_VISUAL_TEST
+    if (!f->unit) {
+        free(f);
+        return;
+    }
+#endif
     if (!f->monitor)
         setGate(f->dev, 0);
     AudioOutputUnitStop(f->unit);
@@ -248,3 +257,21 @@ bool mm_feed_write(Feed *f, const float *src, uint32_t count) {
     atomic_store_explicit(&f->produced, write + count, memory_order_release);
     return true;
 }
+
+// The test-only feed shares the production ring and callback. No HAL device.
+#ifdef MM_VISUAL_TEST
+Feed *mm_memory_feed(void) {
+    Feed *f = calloc(1, sizeof(*f));
+    if (f)
+        f->version = atomic_load(&routeVersion[0]);
+    return f;
+}
+bool mm_memory_pull(Feed *f, float *buffer, UInt32 count) {
+    if (!f || f->unit || !buffer || count > BUF)
+        return false;
+    AudioBufferList data = {
+        .mNumberBuffers = 1,
+        .mBuffers = {{.mDataByteSize = count * sizeof(float), .mNumberChannels = 1, .mData = buffer}}};
+    return render(f, NULL, NULL, 0, count, &data) == noErr;
+}
+#endif

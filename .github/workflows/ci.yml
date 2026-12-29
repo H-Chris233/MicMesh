@@ -48,3 +48,5 @@ jobs:
           platform/macos/build.sh --check-package
           platform/macos/test-recovery.sh
           platform/macos/lab/run.sh --build
+      - name: Stream a synthetic desktop session into the private host
+        run: platform/macos/lab/bridge.sh 3

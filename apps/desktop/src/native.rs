@@ -36,6 +36,13 @@ unsafe extern "C" {
     fn mm_headphones() -> u32;
     fn mm_feed_open(headphones: u32, generation: u64, rate: *mut f64) -> *mut c_void;
     fn mm_feed_close(feed: *mut c_void);
+    fn mm_deadline_create() -> *mut c_void;
+    fn mm_deadline_wait(ptr: *mut c_void, ns: u64) -> bool;
+    fn mm_deadline_destroy(ptr: *mut c_void);
+    #[cfg(feature = "visual-test")]
+    fn mm_memory_feed() -> *mut c_void;
+    #[cfg(feature = "visual-test")]
+    fn mm_memory_pull(feed: *mut c_void, buffer: *mut f32, count: u32) -> bool;
     fn mm_feed_write(feed: *mut c_void, source: *const f32, samples: u32) -> bool;
     #[cfg(all(not(test), feature = "voice"))]
     fn mm_secret_read(out: *mut u8, len: i32) -> i32;
@@ -165,6 +172,24 @@ impl Feed {
         let mut rate = 0.;
         let ptr = NonNull::new(unsafe { mm_feed_open(target, generation, &mut rate) })
             .ok_or_else(|| anyhow::anyhow!("无法打开指定音频输出"))?;
+        Self::with_rate(ptr, rate)
+    }
+    #[cfg(feature = "visual-test")]
+    pub fn memory() -> Result<Self> {
+        let ptr = NonNull::new(unsafe { mm_memory_feed() })
+            .ok_or_else(|| anyhow::anyhow!("test allocation failed"))?;
+        Self::with_rate(ptr, 48000.)
+    }
+    #[cfg(feature = "visual-test")]
+    pub fn pull(&mut self, buffer: &mut [f32; 480]) -> Result<()> {
+        // The C test hook rejects any live output unit.
+        ensure!(
+            unsafe { mm_memory_pull(self.ptr.as_ptr(), buffer.as_mut_ptr(), 480) },
+            "not an in-memory feed"
+        );
+        Ok(())
+    }
+    fn with_rate(ptr: NonNull<c_void>, rate: f64) -> Result<Self> {
         let params = SincInterpolationParameters {
             sinc_len: 64,
             f_cutoff: None,
@@ -213,4 +238,49 @@ pub fn emergency(value: bool) {
 }
 pub fn request_access() {
     unsafe { mm_request() }
+}
+
+/// A single owner on the non-real-time scheduling thread. Keep the system
+/// timer disarmed outside active sessions. It never runs signal processing.
+#[derive(Default)]
+pub struct Cadence(Option<NonNull<c_void>>);
+
+impl Cadence {
+    fn cancel(&mut self) {
+        if let Some(handle) = self.0.take() {
+            // SAFETY: create returned a retained object and this consumes
+            // the only handle. The event block retains its own semaphore.
+            unsafe { mm_deadline_destroy(handle.as_ptr()) };
+        }
+    }
+    pub fn wait_until(&mut self, deadline: std::time::Instant, active: bool) {
+        if !active {
+            self.cancel();
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        if active {
+            if self.0.is_none() {
+                self.0 = NonNull::new(unsafe { mm_deadline_create() });
+            }
+            if let Some(timer) = self.0
+                && let Ok(ns) = u64::try_from(remaining.as_nanos())
+            {
+                // Never reuse an expired timer. A late callback could
+                // otherwise satisfy the next wait.
+                if unsafe { mm_deadline_wait(timer.as_ptr(), ns) } {
+                    return;
+                }
+                self.cancel();
+            }
+        }
+        std::thread::sleep(deadline.saturating_duration_since(std::time::Instant::now()));
+    }
+}
+impl Drop for Cadence {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }

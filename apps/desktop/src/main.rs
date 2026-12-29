@@ -100,6 +100,16 @@ fn open_console(
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    #[cfg(feature = "visual-test")]
+    if let [flag, duration] = args.as_slice()
+        && flag == "--render-test-stream"
+    {
+        if let Err(error) = runtime::render_fixture(duration.parse().unwrap_or_default()) {
+            eprintln!("Synthetic fixture failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let simulation_only = native::simulation_only();
     if args == ["--build-info"] {
         println!(

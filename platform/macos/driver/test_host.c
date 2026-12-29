@@ -9,7 +9,7 @@
 
 static AudioServerPlugInDriverRef d;
 static OSStatus propertyChanged(AudioServerPlugInHostRef h, UInt32 dev, UInt32 count,
-                        const AudioObjectPropertyAddress *a) {
+                                const AudioObjectPropertyAddress *a) {
     return noErr;
 }
 static AudioServerPlugInHostInterface host = {.PropertiesChanged = propertyChanged};
@@ -42,12 +42,68 @@ static void io(UInt32 client, bool write, uint64_t frame, UInt32 count, float *d
     UInt32 op = write ? kAudioServerPlugInIOOperationWriteMix : kAudioServerPlugInIOOperationReadInput;
     ok((*d)->DoIOOperation(d, dev, dev + 1, client, op, count, &info, data, NULL));
 }
+static int compareFixture(UInt32 seconds) {
+    if (!seconds || seconds > 86400)
+        return 2;
+    AudioServerPlugInClientInfo a = client(31, CFSTR("org.micmesh.read-a"));
+    AudioServerPlugInClientInfo b = client(32, CFSTR("org.micmesh.read-b"));
+    AudioServerPlugInClientInfo w = client(33, MM_APP);
+    ok((*d)->AddDeviceClient(d, MM_INPUT_DEVICE, &a));
+    ok((*d)->AddDeviceClient(d, MM_INPUT_DEVICE, &b));
+    ok((*d)->AddDeviceClient(d, MM_WRITER_DEVICE, &w));
+    ok((*d)->StartIO(d, MM_INPUT_DEVICE, 31));
+    ok((*d)->StartIO(d, MM_WRITER_DEVICE, 33));
+    int generation = property(MM_INPUT_DEVICE, MM_GENERATION);
+    ok(gate(generation, getpid()));
+    float in[480], got[480], zeros[480] = {0};
+    UInt32 steps = seconds * 100, muted = 0, both = 0;
+    for (UInt32 k = 0; k < steps; k++) {
+        if (fread(in, sizeof(float), 480, stdin) != 480)
+            return 1;
+        for (int i = 0; i < 480; i++)
+            assert(isfinite(in[i]) && fabsf(in[i]) <= 1);
+        assert(memcmp(in, zeros, sizeof(in)));
+        if (k == steps / 5)
+            ok((*d)->StartIO(d, MM_INPUT_DEVICE, 32));
+        if (k == steps * 4 / 5)
+            ok((*d)->StopIO(d, MM_INPUT_DEVICE, 31));
+        if (k % 1000 == 40)
+            ok(gate(0, getpid()));
+        if (k % 1000 == 65)
+            ok(gate(generation, getpid()));
+        bool silent = k % 1000 >= 40 && k % 1000 < 65;
+        muted += silent;
+        uint64_t first = (uint64_t)k * 480;
+        io(33, true, first, 480, in);
+        if (k < steps * 4 / 5) {
+            io(31, false, first + MM_LEAD, 480, got);
+            assert(!memcmp(got, silent ? zeros : in, sizeof(in)));
+        }
+        if (k >= steps / 5) {
+            io(32, false, first + MM_LEAD, 173, got);
+            io(32, false, first + MM_LEAD + 173, 307, got + 173);
+            assert(!memcmp(got, silent ? zeros : in, sizeof(in)));
+            if (k < steps * 4 / 5)
+                both++;
+        }
+    }
+    assert(fgetc(stdin) == EOF && !ferror(stdin));
+    ok((*d)->RemoveDeviceClient(d, MM_INPUT_DEVICE, &a));
+    ok((*d)->RemoveDeviceClient(d, MM_INPUT_DEVICE, &b));
+    assert(!property(MM_WRITER_DEVICE, MM_GATE));
+    ok((*d)->RemoveDeviceClient(d, MM_WRITER_DEVICE, &w));
+    printf("PASS: desktop -> private driver | ticks=%u overlap=%u muted=%u mismatched=0\n", steps, both,
+           muted);
+    return 0;
+}
 #include "test_feed.h"
 #include "test_readers.h"
 int main(int argc, char **argv) {
-    assert(argc == 2);
-    if (!strcmp(argv[1], "--read-a")) return readMarkers(false);
-    if (!strcmp(argv[1], "--read-b")) return readMarkers(true);
+    assert(argc == 2 || (argc == 4 && !strcmp(argv[2], "--fixture")));
+    if (!strcmp(argv[1], "--read-a"))
+        return readMarkers(false);
+    if (!strcmp(argv[1], "--read-b"))
+        return readMarkers(true);
     void *module = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!module) {
         fprintf(stderr, "%s\n", dlerror());
@@ -59,6 +115,13 @@ int main(int argc, char **argv) {
     assert(d && *d);
     ok((*d)->Initialize(d, &host));
     assert(property(MM_INPUT_DEVICE, MM_VERSION) == MM_PROTOCOL);
+    if (argc == 4) {
+        char *end = NULL;
+        long seconds = strtol(argv[3], &end, 10);
+        if (!end || *end || seconds < 1 || seconds > 86400)
+            return 2;
+        return compareFixture((UInt32)seconds);
+    }
     assert(property(MM_INPUT_DEVICE, MM_REQUESTS) == 0);
     AudioServerPlugInClientInfo a = client(1, CFSTR("consumer.a")), b = client(2, CFSTR("consumer.b")),
                                 w = client(3, MM_APP);
@@ -123,5 +186,6 @@ int main(int argc, char **argv) {
     assert(property(MM_INPUT_DEVICE, MM_REQUESTS) == 0);
     testFeed();
     multiProcess(argv[0]);
-    puts("PASS: private host / writer identity / two readers / wrap / mute / stale handshake / reconnect / removal");
+    puts("PASS: private host / writer identity / two readers / wrap / mute / stale handshake / "
+         "reconnect / removal");
 }
