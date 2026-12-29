@@ -3,6 +3,9 @@
 use micmesh_core::{Frame, HOP, array::Id};
 use std::collections::VecDeque;
 
+/// Experimental operating point for CAM++ only. A cosine score is not an
+/// identity guarantee. Replay and speech overlap require separate evaluation.
+pub const STRICT_MATCH: f32 = 0.48;
 pub const WINDOW: usize = 100;
 pub const GRACE: usize = 15;
 pub const DELAY: usize = WINDOW + GRACE;

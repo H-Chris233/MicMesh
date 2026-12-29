@@ -129,9 +129,10 @@ fn main() {
         }
         let status = native::demand();
         println!(
-            "HAL {status:?} | microphone authorization {} | confirmed headphone route {}",
+            "HAL {status:?} | microphone authorization {} | confirmed headphone route {} | console {}",
             native::access(),
-            native::headphones() != 0
+            native::headphones() != 0,
+            native::console_state()
         );
         for d in micmesh_capture::inputs().unwrap_or_default() {
             println!("input transport: {:?}", native::transport(&d.uid));
@@ -188,7 +189,7 @@ fn main() {
     let running = hub.clone();
     application.run(move |cx| {
         cx.set_activation_policy(ActivationPolicy::Accessory);
-        let menu = (!hidden).then(|| native::Tray::new(true));
+        let menu = (!hidden).then(|| native::Tray::new(true, !demo));
         let on_close = running.clone();
         cx.on_window_closed(move |cx, _| {
             if cx.windows().is_empty() {
@@ -286,7 +287,7 @@ fn main() {
 /// window, tray icon, preferences, permission request or audio endpoint.
 #[cfg(feature = "visual-test")]
 fn smoke_test(cx: &mut App, hub: Hub, opening: Rc<Cell<bool>>) {
-    let tray = native::Tray::new(false);
+    let tray = native::Tray::new(false, false);
     tray.update("模拟收音", "输入测试", false, false, true, true);
     cx.spawn(async move |cx| {
         let fail = |s: &str| -> ! {

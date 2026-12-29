@@ -526,8 +526,8 @@ impl Console {
                 .child(button(cx,"natural-off","关闭",mode==Voice::Off,!listening,|me,_|me.hub.send(Action::Voice(Voice::Off))))
                 .child(button(cx,"natural","自然跟随",mode==Voice::Natural,allowed&&!listening,|me,_|me.hub.send(Action::Voice(Voice::Natural))))
                 .child(button(cx,"strict","严格本人优先",mode==Voice::Strict,allowed&&!listening,|me,_|me.hub.send(Action::Voice(Voice::Strict)))))
-            .child(label("自然跟随优先保持对话连续。严格档会增加约 1.15 秒延迟，未确认的语音保持静音，短句可能被截断。"))
-            .child(label("声纹不能防止录音回放，也无法完全分开重叠的人声。"))
+            .child(label("自然跟随优先保持对话连续。严格档增加约 1.15 秒延迟，未确认的语音保持静音，短句可能整句丢失。"))
+            .child(label("录音回放或一起说话的旁人可能被放行。请勿依赖声纹保护隐私。"))
             .child(div().h(px(1.)).bg(rgb(BORDER)))
             .child(title("录入与删除"))
             .child(label("请在安静的环境中讲话 6 秒。录入时会议静音，原音不写入文件，声音特征仅保存到本机钥匙串。"))
@@ -538,7 +538,7 @@ impl Console {
                     else if confirm==Some("enroll"){me.confirm=None;me.hub.send(Action::Enroll);}
                     else{me.confirm=Some("enroll");}
                 }))
-                .child(button(cx,"forget",if confirm==Some("delete"){"确认删除并静音"}else{"删除声纹"},false,allowed&&!listening,move|me,_|{
+                .child(button(cx,"forget",if confirm==Some("delete"){"确认删除并静音"}else{"删除声纹"},false,!s.demo&&!listening,move|me,_|{
                     if confirm==Some("delete"){me.confirm=None;me.hub.send(Action::Forget);}
                     else{me.confirm=Some("delete");}
                 })))

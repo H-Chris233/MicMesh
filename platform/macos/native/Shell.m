@@ -4,19 +4,41 @@
 #import <CoreAudio/CoreAudio.h>
 #import <Security/Security.h>
 #import <stdatomic.h>
+#import <ServiceManagement/ServiceManagement.h>
+#import <CoreGraphics/CGSession.h>
+#import <unistd.h>
 
-static _Atomic bool inactive, asleep;
+extern void mm_emergency(bool);
+
+static _Atomic bool inactive, asleep, screenLocked, displaysAsleep;
 static _Atomic uint64_t lifecycle;
 static NSMutableArray<NSNumber *> *actions;
 
-@interface MicMeshMenu : NSObject
+@interface MicMeshMenu : NSObject <NSMenuDelegate>
 @property(strong) NSStatusItem *item;
 @property(strong) NSMenu *entries;
-@property(strong) NSMenuItem *summary, *detail, *mute, *enable, *warm;
+@property(strong) NSMenuItem *summary, *detail, *mute, *enable, *warm, *login;
 @end
 
 @implementation MicMeshMenu
+- (void)menuNeedsUpdate:(NSMenu *)sender {
+    if (!self.login) return;
+    SMAppServiceStatus status = SMAppService.mainAppService.status;
+    self.login.state = status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.login.title = status == SMAppServiceStatusRequiresApproval ? @"批准登录启动…" : @"登录时启动";
+}
 - (void)clicked:(NSMenuItem *)sender {
+    if (sender == self.login) {
+        SMAppService *app = SMAppService.mainAppService;
+        if (app.status == SMAppServiceStatusRequiresApproval) {
+            [SMAppService openSystemSettingsLoginItems];
+        } else {
+            BOOL changed = app.status == SMAppServiceStatusEnabled ? [app unregisterAndReturnError:nil]
+                                                                : [app registerAndReturnError:nil];
+            if (!changed) self.detail.title = @"请在“登录项”中检查启动设置";
+        }
+        return;
+    }
     [actions addObject:@(sender.tag)];
 }
 - (NSMenuItem *)add:(NSString *)label tag:(NSInteger)tag {
@@ -31,6 +53,18 @@ static NSMutableArray<NSNumber *> *actions;
 }
 - (void)session:(NSNotification *)event {
     NSString *n = event.name;
+    if ([n isEqual:NSWorkspaceScreensDidSleepNotification] ||
+        [n isEqual:NSWorkspaceScreensDidWakeNotification]) {
+        atomic_store(&displaysAsleep, [n isEqual:NSWorkspaceScreensDidSleepNotification]);
+        return;
+    }
+    if ([n isEqual:@"com.apple.screenIsLocked"] || [n isEqual:@"com.apple.screenIsUnlocked"]) {
+        atomic_store(&screenLocked, [n isEqual:@"com.apple.screenIsLocked"]);
+        return;
+    }
+    if ([n isEqual:NSWorkspaceSessionDidResignActiveNotification] ||
+        [n isEqual:NSWorkspaceWillSleepNotification])
+        mm_emergency(true);
     if ([n isEqual:NSWorkspaceSessionDidResignActiveNotification])
         atomic_store(&inactive, true);
     if ([n isEqual:NSWorkspaceSessionDidBecomeActiveNotification])
@@ -41,7 +75,7 @@ static NSMutableArray<NSNumber *> *actions;
         atomic_store(&asleep, false);
     atomic_fetch_add(&lifecycle, 1);
 }
-- (void)setup:(BOOL)visible {
+- (void)setup:(BOOL)visible controls:(BOOL)controls {
     actions = [NSMutableArray array];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     self.entries = [[NSMenu alloc] initWithTitle:@"MicMesh"];
@@ -57,15 +91,26 @@ static NSMutableArray<NSNumber *> *actions;
     self.detail = [self add:@"正在检查设备…" tag:0];
     [self.entries addItem:NSMenuItem.separatorItem];
     self.enable = [self add:@"启用麦克风…" tag:1];
+    self.enable.hidden = !controls;
     self.mute = [self add:@"全局静音" tag:2];
     self.warm = [self add:@"关闭持续预热" tag:3];
     self.warm.hidden = YES;
     [self add:@"打开专业控制台…" tag:4];
     [self.entries addItem:NSMenuItem.separatorItem];
+    if (controls && visible && [NSBundle.mainBundle.bundleIdentifier isEqual:@"org.micmesh.desktop"]) {
+        self.login = [self add:@"登录时启动" tag:6];
+        self.entries.delegate = self;
+    }
     [self add:@"退出 MicMesh" tag:5];
     if (!visible)
         return;
+    // Screen lock notifications are advisory. Revalidate the console user
+    // independently before capture and suspend on a login session change.
+    for (NSString *n in @[@"com.apple.screenIsLocked", @"com.apple.screenIsUnlocked"])
+        [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(session:)
+                                                             name:n object:nil];
     for (NSString *n in @[
+             NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
              NSWorkspaceSessionDidResignActiveNotification,
              NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceWillSleepNotification,
              NSWorkspaceDidWakeNotification
@@ -82,9 +127,9 @@ static OSStatus resetAudio(AudioObjectID id, UInt32 n, const AudioObjectProperty
     atomic_fetch_add(&lifecycle, 1);
     return noErr;
 }
-void mm_menu_create(bool visible) {
+void mm_menu_create(bool visible, bool controls) {
     menu = [MicMeshMenu new];
-    [menu setup:visible];
+    [menu setup:visible controls:controls];
     if (!visible)
         return;
     AudioObjectPropertyAddress a = {kAudioHardwarePropertyServiceRestarted,
@@ -148,6 +193,19 @@ void mm_request(void) {
         [NSWorkspace.sharedWorkspace
             openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?"
                                          @"Privacy_Microphone"]];
+}
+int mm_console_state(void) {
+    CFDictionaryRef current = CGSessionCopyCurrentDictionary();
+    if (!current) return 2;
+    CFNumberRef user = CFDictionaryGetValue(current, kCGSessionUserIDKey);
+    int uid = -1;
+    bool allowed = user && CFGetTypeID(user) == CFNumberGetTypeID() &&
+        CFNumberGetValue(user, kCFNumberIntType, &uid) && (uid_t)uid == geteuid() &&
+        CFDictionaryGetValue(current, kCGSessionOnConsoleKey) == kCFBooleanTrue;
+    bool locked = atomic_load(&screenLocked) || atomic_load(&displaysAsleep) ||
+        CFDictionaryGetValue(current, CFSTR("CGSSessionScreenIsLocked")) == kCFBooleanTrue;
+    CFRelease(current);
+    return !allowed ? 2 : locked ? 1 : 0;
 }
 bool mm_suspended(void) { return atomic_load(&asleep) || atomic_load(&inactive); }
 uint64_t mm_lifecycle(void) { return atomic_load(&lifecycle); }

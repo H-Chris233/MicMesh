@@ -14,3 +14,4 @@ hound = "3.5"
 micmesh-core = { path = "../../crates/micmesh-core" }
 sherpa-onnx = "=2.0.4"
 micmesh-speaker = { path = "../../crates/micmesh-speaker" }
+micmesh-engine = { path = "../../crates/micmesh-engine" }

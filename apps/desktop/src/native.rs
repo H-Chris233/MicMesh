@@ -12,7 +12,8 @@ use std::{
 };
 
 unsafe extern "C" {
-    fn mm_menu_create(visible: bool);
+    fn mm_menu_create(visible: bool, controls: bool);
+    fn mm_console_state() -> i32;
     #[cfg(feature = "visual-test")]
     fn mm_menu_test_action(tag: i32) -> bool;
     fn mm_emergency(value: bool);
@@ -36,9 +37,9 @@ unsafe extern "C" {
     fn mm_feed_open(headphones: u32, generation: u64, rate: *mut f64) -> *mut c_void;
     fn mm_feed_close(feed: *mut c_void);
     fn mm_feed_write(feed: *mut c_void, source: *const f32, samples: u32) -> bool;
-    #[cfg(feature = "voice")]
+    #[cfg(all(not(test), feature = "voice"))]
     fn mm_secret_read(out: *mut u8, len: i32) -> i32;
-    #[cfg(feature = "voice")]
+    #[cfg(not(test))]
     fn mm_secret_write(bytes: *const u8, len: i32) -> bool;
 }
 
@@ -49,9 +50,9 @@ fn cstr(s: &str) -> CString {
 /// Constructed on the GPUI main thread and deliberately not Send.
 pub struct Tray(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Tray {
-    pub fn new(visible: bool) -> Self {
+    pub fn new(visible: bool, controls: bool) -> Self {
         // SAFETY: the caller is the single AppKit launch handler.
-        unsafe { mm_menu_create(visible) };
+        unsafe { mm_menu_create(visible, controls) };
         Self(Default::default())
     }
     #[cfg(feature = "visual-test")]
@@ -92,6 +93,10 @@ pub fn simulation_only() -> bool {
 pub fn access() -> i32 {
     unsafe { mm_access() }
 }
+/// 0 active, 1 screen locked or asleep, 2 no matching console user.
+pub fn console_state() -> i32 {
+    unsafe { mm_console_state() }
+}
 pub fn lifecycle() -> (u64, bool) {
     unsafe { (mm_lifecycle(), mm_suspended()) }
 }
@@ -121,7 +126,7 @@ pub fn transport(uid: &str) -> Transport {
         _ => Transport::Unknown,
     }
 }
-#[cfg(feature = "voice")]
+#[cfg(all(not(test), feature = "voice"))]
 pub fn read_secret() -> Result<Option<Vec<u8>>> {
     let mut data = vec![0u8; 16384];
     let n = unsafe { mm_secret_read(data.as_mut_ptr(), data.len() as i32) };
@@ -129,7 +134,18 @@ pub fn read_secret() -> Result<Option<Vec<u8>>> {
     data.truncate(n as usize);
     Ok((n > 0).then_some(data))
 }
-#[cfg(feature = "voice")]
+#[cfg(test)]
+static TEST_SECRET: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+pub fn read_secret() -> Result<Option<Vec<u8>>> {
+    Ok(TEST_SECRET.lock().unwrap().clone())
+}
+#[cfg(test)]
+pub fn store_secret(bytes: &[u8]) -> Result<()> {
+    *TEST_SECRET.lock().unwrap() = (!bytes.is_empty()).then(|| bytes.to_vec());
+    Ok(())
+}
+#[cfg(not(test))]
 pub fn store_secret(bytes: &[u8]) -> Result<()> {
     ensure!(
         bytes.len() <= 16384 && unsafe { mm_secret_write(bytes.as_ptr(), bytes.len() as i32) },

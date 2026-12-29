@@ -1,6 +1,6 @@
 //! The model never runs on the device or UI threads.
-use crossbeam_channel::{Receiver, Sender, bounded};
-use micmesh_engine::verification::{Request, Ticket};
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use micmesh_engine::verification::{Request, STRICT_MATCH, Ticket};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -11,15 +11,13 @@ pub const SUPPORTED: bool = cfg!(feature = "voice");
 pub enum Job {
     Load,
     Forget,
+    Unload,
     Enroll(Vec<f32>),
     Compare(Request),
 }
 #[cfg_attr(
     not(feature = "voice"),
-    expect(
-        dead_code,
-        reason = "model replies only originate in voice-enabled builds"
-    )
+    expect(dead_code, reason = "only inference produces matches and enrollments")
 )]
 pub enum Reply {
     Loaded(bool),
@@ -30,49 +28,74 @@ pub enum Reply {
 }
 
 pub struct Worker {
-    tx: Sender<(u64, Job)>,
+    tx: Option<Sender<(u64, Job)>>,
+    thread: Option<std::thread::JoinHandle<()>>,
     pub rx: Receiver<(u64, Reply)>,
     revision: Arc<AtomicU64>,
 }
 
 impl Worker {
     pub fn new() -> Self {
-        let (tx, jobs) = bounded::<(u64, Job)>(12);
-        let (ret, rx) = bounded(24);
+        let (tx, jobs) = unbounded::<(u64, Job)>();
+        let (ret, rx) = unbounded();
         let revision = Arc::new(AtomicU64::new(0));
         let active = revision.clone();
-        std::thread::spawn(move || {
-            #[cfg(feature = "voice")]
+        let thread = std::thread::spawn(move || {
             let mut model = Model::default();
-            #[cfg(not(feature = "voice"))]
-            let mut model = Model;
             while let Ok((rev, job)) = jobs.recv() {
                 // Explicit deletion remains ordered even if another command
                 // invalidates outstanding recognition results.
                 if !matches!(job, Job::Forget) && active.load(Ordering::Acquire) != rev {
                     continue;
                 }
-                let result = model
-                    .execute(job, &active, rev)
-                    .unwrap_or_else(|e| Reply::Error(e.to_string()));
+                let result = match job {
+                    Job::Unload => {
+                        model = Model::default();
+                        continue;
+                    }
+                    Job::Forget => {
+                        model = Model::default();
+                        crate::native::store_secret(&[]).map(|_| Reply::Deleted)
+                    }
+                    other => model.execute(other, &active, rev),
+                }
+                .unwrap_or_else(|e| Reply::Error(e.to_string()));
                 if ret.send((rev, result)).is_err() {
                     break;
                 }
             }
         });
-        Self { tx, rx, revision }
+        Self {
+            tx: Some(tx),
+            thread: Some(thread),
+            rx,
+            revision,
+        }
     }
     pub fn reset(&self, rev: u64) {
         self.revision.store(rev, Ordering::Release);
     }
     pub fn send(&self, job: Job) -> bool {
-        // Leave room for control messages when inference is slow.
-        if matches!(&job, Job::Compare(_)) && self.tx.len() >= 8 {
+        // Keep buffers bounded under a slow model. Control messages carry
+        // no audio and an explicit deletion must never be crowded out.
+        let Some(tx) = &self.tx else {
+            return false;
+        };
+        if matches!(&job, Job::Compare(_) | Job::Enroll(_)) && tx.len() >= 8 {
             return false;
         }
-        self.tx
-            .try_send((self.revision.load(Ordering::Acquire), job))
+        tx.send((self.revision.load(Ordering::Acquire), job))
             .is_ok()
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Retire buffered observations, drain explicit deletion requests.
+        self.reset(u64::MAX);
+        self.tx.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -88,12 +111,6 @@ impl Model {
     fn execute(&mut self, job: Job, active: &AtomicU64, rev: u64) -> anyhow::Result<Reply> {
         use crate::native;
         use anyhow::{Context, ensure};
-        if matches!(job, Job::Forget) {
-            self.saved = None;
-            native::store_secret(&[])?;
-            self.encoder = None;
-            return Ok(Reply::Deleted);
-        }
         if self.encoder.is_none() {
             let exe = std::env::current_exe()?;
             let model = exe
@@ -143,14 +160,14 @@ impl Model {
                     .unwrap_or(-1.);
                 Ok(Reply::Matched(request.ticket, score))
             }
-            Job::Forget => unreachable!(),
+            Job::Forget | Job::Unload => unreachable!(),
         }
     }
 }
 
 #[cfg(not(feature = "voice"))]
 #[derive(Default)]
-struct Model;
+struct Model {}
 #[cfg(not(feature = "voice"))]
 impl Model {
     fn execute(&mut self, job: Job, _: &AtomicU64, _: u64) -> anyhow::Result<Reply> {
@@ -173,9 +190,6 @@ use std::collections::BTreeMap;
 
 pub const ENROLL_TICKS: usize = 600;
 const NATURAL_SAMPLES: usize = RATE as usize * 3 / 2;
-/// Conservative starting point only. Validate per model with the user's
-/// microphone distances. Similarity alone cannot guarantee speaker isolation.
-const STRICT_MATCH: f32 = 0.48;
 
 #[derive(Default)]
 struct Evidence {
@@ -184,7 +198,7 @@ struct Evidence {
     pending: bool,
 }
 pub struct VoiceSession {
-    worker: Worker,
+    worker: Option<Worker>,
     revision: u64,
     epoch: u64,
     tick: u64,
@@ -196,7 +210,7 @@ pub struct VoiceSession {
 impl Default for VoiceSession {
     fn default() -> Self {
         Self {
-            worker: Worker::new(),
+            worker: None,
             revision: 0,
             epoch: 0,
             tick: 0,
@@ -217,18 +231,17 @@ impl VoiceSession {
     }
     pub fn control(&mut self, job: Option<Job>, state: &mut Status) {
         self.revision += 1;
-        self.worker.reset(self.revision);
         self.flush();
+        let worker = self.worker.get_or_insert_with(Worker::new);
+        worker.reset(self.revision);
         state.verified = false;
         state.voice_ready = false;
-        if let Some(job) = job
-            && !self.worker.send(job)
-        {
+        if !worker.send(job.unwrap_or(Job::Unload)) {
             state.issue = Some("声纹任务繁忙，请重试".into());
         }
     }
     pub fn receive(&mut self, status: &mut Status, session: &mut Session) {
-        while let Ok((revision, r)) = self.worker.rx.try_recv() {
+        while let Some((revision, r)) = self.worker.as_ref().and_then(|w| w.rx.try_recv().ok()) {
             if revision != self.revision {
                 continue;
             }
@@ -297,7 +310,8 @@ impl VoiceSession {
         if n >= ENROLL_TICKS
             && !self
                 .worker
-                .send(Job::Enroll(std::mem::take(&mut self.enrollment)))
+                .as_ref()
+                .is_some_and(|w| w.send(Job::Enroll(std::mem::take(&mut self.enrollment))))
         {
             status.enrollment = None;
             status.issue = Some("无法提交声纹录入".into());
@@ -312,8 +326,10 @@ impl VoiceSession {
                     return [0.; HOP];
                 }
                 let (frame, request, permit) = self.gate.push(output.reference, output.samples);
-                if let Some(request) = request {
-                    self.worker.send(Job::Compare(request));
+                if let Some(request) = request
+                    && let Some(worker) = &self.worker
+                {
+                    worker.send(Job::Compare(request));
                 }
                 status.verified = permit;
                 frame
@@ -339,13 +355,15 @@ impl VoiceSession {
                                 source: d.key,
                                 first_tick: self.tick - 149,
                             };
-                            e.pending = self.worker.send(Job::Compare(Request {
-                                ticket,
-                                samples: std::mem::replace(
-                                    &mut e.audio,
-                                    Vec::with_capacity(NATURAL_SAMPLES),
-                                ),
-                            }));
+                            e.pending = self.worker.as_ref().is_some_and(|w| {
+                                w.send(Job::Compare(Request {
+                                    ticket,
+                                    samples: std::mem::replace(
+                                        &mut e.audio,
+                                        Vec::with_capacity(NATURAL_SAMPLES),
+                                    ),
+                                }))
+                            });
                         }
                         e.audio.clear();
                     }
@@ -354,5 +372,82 @@ impl VoiceSession {
             }
             _ => output.samples,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native;
+    fn sound() -> Mix {
+        Mix {
+            samples: [0.24; HOP],
+            reference: Some(2),
+            contributors: 1,
+        }
+    }
+
+    #[test]
+    fn a_pending_delete_survives_cancellation_and_shutdown() {
+        native::store_secret(b"test memory only").unwrap();
+        assert!(native::read_secret().unwrap().is_some());
+        let worker = Worker::new();
+        assert!(worker.send(Job::Forget));
+        worker.reset(20);
+        drop(worker);
+        assert!(native::read_secret().unwrap().is_none());
+    }
+
+    #[test]
+    fn unavailable_model_never_falls_back_to_open_audio_in_strict_mode() {
+        let mut voice = VoiceSession::default();
+        let mut status = Status::default();
+        let mut inputs = Session::default();
+        assert!(voice.worker.is_none());
+        assert_eq!(
+            voice.program(sound(), &mut status, &mut inputs),
+            [0.24; HOP]
+        );
+        status.prefs.voice = Voice::Natural;
+        assert_eq!(
+            voice.program(sound(), &mut status, &mut inputs),
+            [0.24; HOP]
+        );
+        status.prefs.voice = Voice::Strict;
+        for _ in 0..250 {
+            assert_eq!(voice.program(sound(), &mut status, &mut inputs), [0.; HOP]);
+            assert!(!status.verified);
+        }
+        assert!(voice.worker.is_none());
+    }
+
+    #[test]
+    fn enrollment_resets_on_gaps_and_never_splices_two_references() {
+        let mut voice = VoiceSession::default();
+        let mut status = Status {
+            enrollment: Some(0),
+            ..Default::default()
+        };
+        for _ in 0..42 {
+            voice.register(sound(), &mut status);
+        }
+        assert_eq!(status.enrollment, Some(42));
+        voice.register(
+            Mix {
+                reference: Some(7),
+                ..sound()
+            },
+            &mut status,
+        );
+        assert_eq!(status.enrollment, Some(1));
+        voice.register(
+            Mix {
+                reference: None,
+                ..sound()
+            },
+            &mut status,
+        );
+        assert_eq!(status.enrollment, Some(0));
+        assert!(voice.enrollment.is_empty());
     }
 }

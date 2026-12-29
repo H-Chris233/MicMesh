@@ -81,6 +81,7 @@ impl Hub {
 #[derive(Clone, Copy, Default)]
 struct Environment {
     access: i32,
+    console: i32,
     demand: Option<(usize, u64)>,
     lifecycle: (u64, bool),
     phones: u32,
@@ -138,6 +139,7 @@ fn watch(stop: Arc<AtomicBool>, events: Sender<Event>) {
         let mut last = Instant::now() - Duration::from_secs(1);
         while !stop.load(Ordering::Acquire) {
             if last.elapsed() >= Duration::from_millis(200) {
+                env.console = native::console_state();
                 env.access = native::access();
                 env.phones = native::headphones();
                 last = Instant::now();
@@ -200,6 +202,7 @@ struct Runtime {
     save: Sender<Prefs>,
     disk: Option<Prefs>,
     stale_host: Instant,
+    locked_session: Option<u64>,
     enrolling_since: Option<Instant>,
 }
 
@@ -267,6 +270,7 @@ impl Runtime {
             save,
             disk,
             stale_host: now,
+            locked_session: None,
             enrolling_since: None,
         }
     }
@@ -351,6 +355,7 @@ impl Runtime {
         }
     }
     fn revoke(&mut self) {
+        self.locked_session = None;
         self.stop_monitor();
         self.boundary();
         // Keep the session's generation counter and the selected area.
@@ -378,7 +383,24 @@ impl Runtime {
             Event::SaveFailed => self.state.issue = Some("设置未能保存".into()),
             Event::Host(env) => {
                 self.stale_host = Instant::now();
-                if env.lifecycle != self.env.lifecycle {
+                if env.console == 1 && self.env.console == 0 {
+                    self.stop_monitor();
+                    self.opening.clear();
+                    self.locked_session = self.env.demand.and_then(|(n, generation)| {
+                        (n > 0 && self.policy.state().program() && !self.live.is_empty())
+                            .then_some(generation)
+                    });
+                }
+                if env.console != 1
+                    || env
+                        .demand
+                        .is_none_or(|(n, g)| n == 0 || Some(g) != self.locked_session)
+                {
+                    self.locked_session = None;
+                }
+                if env.lifecycle != self.env.lifecycle
+                    || (env.console == 2 && self.env.console != 2)
+                {
                     self.revoke();
                 } else if env.demand.map(|x| x.1) != self.env.demand.map(|x| x.1)
                     && self.policy.state().program()
@@ -403,6 +425,7 @@ impl Runtime {
                     || self.state.prefs.muted
                     || !self.state.prefs.enabled
                     || self.env.lifecycle.1
+                    || self.env.console != 0
                     || self.env.access != 1
                 {
                     return;
@@ -486,6 +509,7 @@ impl Runtime {
                 self.stop_monitor();
                 if let Some(id) = id
                     && self.visible
+                    && self.env.console == 0
                     && self.state.enrollment.is_none()
                     && !self.state.prefs.muted
                     && self.state.prefs.enabled
@@ -520,6 +544,7 @@ impl Runtime {
             Action::Enroll => {
                 if !self.state.demo
                     && SUPPORTED
+                    && self.env.console == 0
                     && self.state.access == 1
                     && self.state.prefs.enabled
                     && !self.state.prefs.muted
@@ -566,6 +591,8 @@ impl Runtime {
             listen: self.state.monitor.is_some(),
             enroll: self.state.enrollment.is_some(),
             suspended: self.env.lifecycle.1
+                || self.env.console == 2
+                || (self.env.console == 1 && self.locked_session.is_none())
                 || (!self.state.demo && self.stale_host.elapsed() > Duration::from_secs(2)),
             strict: self.state.prefs.voice == Voice::Strict,
         };
@@ -631,6 +658,7 @@ impl Runtime {
             if d.open
                 || d.failed
                 || !mode.capture()
+                || self.env.console != 0
                 || !d.allowed()
                 || self.opening.contains_key(&id)
                 || (mode == RunState::Monitor && self.state.monitor != Some(id))
@@ -670,6 +698,7 @@ impl Runtime {
                     let input = Input::open(&uid, epoch).and_then(|input| {
                         anyhow::ensure!(
                             !cancelled.load(Ordering::Acquire)
+                                && native::console_state() == 0
                                 && native::access() == 1
                                 && native::lifecycle() == lifecycle,
                             "收音请求已结束"
@@ -836,6 +865,7 @@ impl Runtime {
         if self.state.demo {
             self.env = Environment {
                 access: 1,
+                console: 0,
                 demand: Some((2, 1)),
                 lifecycle: (0, false),
                 phones: 1,
@@ -1113,6 +1143,70 @@ mod tests {
             assert_eq!(r.state.capturing(), 4);
             assert_eq!(r.state.contributors() == 1, single);
         }
+    }
+
+    #[test]
+    fn locking_preserves_only_the_running_meeting_and_existing_inputs() {
+        let mut r = active();
+        let saved = r.live[&1].token;
+        r.act(Action::Listen(Some(1)));
+        r.handle(Event::Host(Environment {
+            console: 1,
+            ..r.env
+        }));
+        r.reconcile();
+        assert_eq!(r.state.monitor, None);
+        assert_eq!(r.live[&1].token, saved);
+        let mut inventory = demo_inventory();
+        inventory.pop();
+        r.inventory(inventory);
+        r.reconcile();
+        r.inventory(demo_inventory());
+        r.reconcile();
+        assert_eq!(r.live.len(), 3);
+        r.handle(Event::Host(Environment {
+            demand: Some((1, 8)),
+            ..r.env
+        }));
+        r.reconcile();
+        assert!(r.live.is_empty());
+        r.handle(Event::Host(Environment {
+            console: 0,
+            ..r.env
+        }));
+        r.reconcile();
+        assert_eq!(r.live.len(), 4);
+        assert_ne!(r.live[&1].token, saved);
+        r.handle(Event::Host(Environment {
+            console: 2,
+            ..r.env
+        }));
+        r.reconcile();
+        assert!(r.live.is_empty());
+    }
+
+    #[test]
+    fn a_locked_screen_cannot_start_or_retain_prewarming() {
+        let mut r = active();
+        r.act(Action::Warm(true));
+        r.handle(Event::Host(Environment {
+            demand: Some((0, 7)),
+            ..r.env
+        }));
+        r.reconcile();
+        assert_eq!(r.state.state, RunState::Warm);
+        r.handle(Event::Host(Environment {
+            console: 1,
+            ..r.env
+        }));
+        r.reconcile();
+        assert!(r.live.is_empty());
+        r.handle(Event::Host(Environment {
+            demand: Some((1, 8)),
+            ..r.env
+        }));
+        r.reconcile();
+        assert!(r.live.is_empty());
     }
 
     #[test]
