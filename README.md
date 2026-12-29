@@ -1,6 +1,6 @@
 # MicMesh
 
-[简体中文](README.zh-CN.md) · [Builds](https://github.com/H-Chris233/MicMesh/actions/workflows/ci.yml) · [Benchmarks](docs/validation.md) · [AGPL-3.0-only](LICENSE)
+[简体中文](README.zh-CN.md) · [图文试用指南](docs/guide.zh-CN.md) · [Builds](https://github.com/H-Chris233/MicMesh/actions/workflows/ci.yml) · [Benchmarks](docs/validation.md) · [AGPL-3.0-only](LICENSE)
 
 **One voice stream from the microphones you already have.** MicMesh follows a voice across inputs and combines microphones that hear the same sound. Its first use cases are dictation and video calls. Audio processing stays local.
 

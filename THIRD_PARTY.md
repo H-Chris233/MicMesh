@@ -33,6 +33,6 @@ The generated Rust inventory cannot establish redistribution rights for model ex
 
 [AliMeeting](https://www.openslr.org/119/) by Fan Yu et al., *M2MeT, The ICASSP 2022 Multi-Channel Multi-Party Meeting Transcription Challenge*, ICASSP 2022.
 The [evaluation mirror](https://huggingface.co/datasets/ggfox00000/dia-alimeeting-test/tree/cef2837c4a1a0762074522c1bbbbb90eb4d1acf5) declares [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
-Use these excerpts only for noncommercial evaluation under those terms. The optional fixture script extracts 30–90 seconds of three meetings and converts speaker intervals to activity counts.
+Use these excerpts only for noncommercial evaluation under those terms. The optional fixture script extracts the interval from 30 to 90 seconds of three synchronized far-field arrays. It can also take the first 90 seconds of six sessions' separate close-talk tracks. It converts annotations to active-speaker counts or track-index masks.
 Apple system voices can generate local evaluation utterances from the included text. Check the applicable system voice terms before reuse.
 No recording, speaker template, system-voice output, meeting annotation file or model is included in Git or in a public release.

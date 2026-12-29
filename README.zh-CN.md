@@ -1,6 +1,6 @@
 # MicMesh
 
-[English](README.md) · [持续集成](https://github.com/H-Chris233/MicMesh/actions/workflows/ci.yml) · [验证记录](docs/validation.md) · [AGPL-3.0-only](LICENSE)
+[English](README.md) · [图文试用指南](docs/guide.zh-CN.md) · [持续集成](https://github.com/H-Chris233/MicMesh/actions/workflows/ci.yml) · [验证记录](docs/validation.md) · [AGPL-3.0-only](LICENSE)
 
 **把已有的几支麦克风合成一路语音。** 平时留在菜单栏，听写和开会时按需收音。多支麦听到同一个人，MicMesh 会先校时、判断能否协作，再分配权重。走到另一个房间时，它会根据声音变化尝试跟随。处理在本机完成。
 

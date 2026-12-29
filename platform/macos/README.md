@@ -29,9 +29,21 @@ cargo test --manifest-path apps/desktop/Cargo.toml --locked --features visual-te
 cargo run --manifest-path apps/desktop/Cargo.toml --locked --features visual-test -- --ui-smoke
 cargo run --manifest-path apps/desktop/Cargo.toml --locked --features visual-test -- --snapshot target/console.png
 platform/macos/driver/build.sh --test
+platform/macos/lab/bridge.sh 30
 ```
 
 `--ui-smoke` invokes a detached AppKit menu, creates hidden GPUI windows, exercises duplicate opening and explicit quit, and checks that the synthetic program advances while the window is closed. It needs a working macOS graphics session. `--snapshot` requires a new PNG path, optionally followed by `--voice-panel`.
+
+The [bridge script](lab/bridge.sh) pipes a four-input simulated session through the real Rust output resampler and native output callback into the signed private host. The test uses an in-memory feed. It never creates an AudioUnit or discovers a physical device. It toggles the simulated monitor and window state, overlaps two reader IDs, checks every output sample, and explicitly mutes 25 of every 1,000 ticks. Run with `3600` for a wall-clock hour. A scheduling delay here is measured up to the local pipe write. This test cannot quantify actual HAL latency or establish whether macOS coalesces reads across applications.
+
+For an independent comparison of the scheduler's wake-up error, run the following on an idle and on a loaded Mac. The optional argument is the duration in seconds. This benchmark never opens an audio device.
+
+```sh
+mkdir -p target/lab
+xcrun clang -fobjc-arc -O2 -framework Foundation platform/macos/native/Pacing.m \
+    platform/macos/lab/PacingTest.m -o target/lab/PacingTest
+target/lab/PacingTest 120
+```
 
 ## Normal app
 

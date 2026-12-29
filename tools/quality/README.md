@@ -67,6 +67,22 @@ target/release/meeting_check target/meetings/*.wav
 
 Each excerpt is from 30 to 90 seconds. Channel numbers in output start at zero. The speech-to-pause ratio is aggregate mean power during labeled speech divided by mean power in pauses at least 200 ms away from a labeled segment, in dB. The short pause windows, room sounds and different speaker levels limit its interpretation.
 
+## Close-talk turns
+
+The same noncommercial terms apply to the optional near-field recordings. The two commands below download a fixed 90-second excerpt per session. The first cohort uses R8002_M8002, R8004_M8005 and R8008_M8014. The second uses R8005_M8007, R8006_M8012 and R8009_M8021. Files stay inside the ignored `target` tree.
+
+```sh
+python3 tools/quality/meeting-fixtures.py --download-near
+python3 tools/quality/meeting-fixtures.py --download-near-check
+for model in target/assets/3dspeaker*.onnx; do
+  target/release/turn_check "$model" target/turns/*.wav target/turns-check/*.wav
+done
+```
+
+The [turn checker](src/bin/turn_check.rs) uses one separate headset track per participant, plus a bit mask of active track indices for each 10 ms tick. It selects the person with the longest single-talker activity in the first 30 seconds. It concatenates six seconds of that speech for the same two-half enrollment check used by the app. This gives a cleaner input than unsupervised live enrollment. The next 60 seconds drive the mixer without labels.
+
+The reported selection counts compare instantaneous loudness, default following and a soft speaker preference. Natural scoring here runs synchronously every 1.5 seconds. Strict scoring uses the desktop gate and three fixed thresholds, with each release matched to the source label at the gate's fixed delay. The last 1.15 seconds are discarded on simulated close. To print per-decision counts and similarity scores for public fixtures only, prefix the command with `MM_TRACE=1`.
+
 ## Speaker matching
 
 Give the checker pairs of enrollment and test waveforms with a matching label in each pair. The example uses the upstream test filenames. The checks never save a voice template or print embeddings. They do not authenticate the identities of the source recordings.
