@@ -1,0 +1,72 @@
+[
+  {
+    "group": "voice",
+    "filename": "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+    "bytes": 28281139,
+    "sha256": "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+  },
+  {
+    "group": "comparison",
+    "filename": "3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx",
+    "bytes": 71441527,
+    "sha256": "eda0bf86422a9725a3523d5a1d3d75dedf340664e0ba65cfc1c7b2a78b6cf0b5",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
+  },
+  {
+    "group": "mac-arm64",
+    "filename": "sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2",
+    "bytes": 23021987,
+    "sha256": "9ad41dac6b0dec78a6750a494eb596c9eadce91e0f232bfe1b361b1ced7cd25e",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2"
+  },
+  {
+    "group": "asr",
+    "filename": "sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16.tar.bz2",
+    "bytes": 50536402,
+    "sha256": "6a71c0cc442ba85ac1455ca23e4561e2a1ef18e55269a184a649d54e9cd0524c",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16.tar.bz2"
+  },
+  {
+    "group": "examples",
+    "filename": "fangjun-sr-1.wav",
+    "bytes": 73606,
+    "sha256": "33c24061180224d2350143ee19e3af031446995c676bd25996325d34bb20a4d5",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/fangjun-sr-1.wav"
+  },
+  {
+    "group": "examples",
+    "filename": "fangjun-test-sr-1.wav",
+    "bytes": 178374,
+    "sha256": "9175e523081bf6a630ce72a55b05f92148eaafaf58cbbbe743686cd81c50848e",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/fangjun-test-sr-1.wav"
+  },
+  {
+    "group": "examples",
+    "filename": "leijun-sr-1.wav",
+    "bytes": 134474,
+    "sha256": "160a3d9bf5dd5038da8191b4430e1f3f751461613ae9489401b6b35a61b488ad",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/leijun-sr-1.wav"
+  },
+  {
+    "group": "examples",
+    "filename": "leijun-test-sr-1.wav",
+    "bytes": 263878,
+    "sha256": "36cda04ee4d10e38095de73b77c99e8e7c54347232967a9cde4cf54f7d496bab",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/leijun-test-sr-1.wav"
+  },
+  {
+    "group": "examples",
+    "filename": "liudehua-sr-1.wav",
+    "bytes": 95390,
+    "sha256": "f39ebb7357d537009a9b7e59a6c9c0199f2204fcffb3c2d9d829a6961813eca1",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/liudehua-sr-1.wav"
+  },
+  {
+    "group": "examples",
+    "filename": "liudehua-test-sr-1.wav",
+    "bytes": 119442,
+    "sha256": "a855706ad8e8253e341e3f65892c66d7dfb4bdc83675bcf38b863f2f8d167553",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/liudehua-test-sr-1.wav"
+  }
+]
