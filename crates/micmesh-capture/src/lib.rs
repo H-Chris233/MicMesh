@@ -164,14 +164,6 @@ impl Input {
     pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
-    pub fn first(&self, session: &mut Session, token: StreamToken, until: Instant) -> Result<()> {
-        let p = self
-            .rx
-            .recv_deadline(until)
-            .context("input did not start before deadline")?;
-        session.feed(token, p.index, p.start, &p.data[..p.len])?;
-        Ok(())
-    }
     /// Snapshot the batch length to avoid chasing fast producers indefinitely.
     pub fn pump(&self, session: &mut Session, token: StreamToken) -> Result<usize> {
         let mut frames = 0;

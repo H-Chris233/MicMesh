@@ -30,17 +30,15 @@ enum Command {
     List,
     /// Combine synchronized mono 16 kHz WAV files. Use - for raw s16le stdout.
     Mix {
-        primary: PathBuf,
-        auxiliary: PathBuf,
-        others: Vec<PathBuf>,
+        #[arg(required=true, num_args=1..)]
+        inputs: Vec<PathBuf>,
         #[arg(short, long)]
         output: PathBuf,
     },
     /// Capture device IDs from list. Use - for raw s16le stdout.
     Record {
-        primary: String,
-        auxiliary: String,
-        others: Vec<String>,
+        #[arg(required=true,num_args=1..)]
+        inputs: Vec<String>,
         #[arg(short, long)]
         output: PathBuf,
         /// Duration in seconds, up to the WAV size limit.
@@ -58,31 +56,15 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Mix {
-            primary,
-            auxiliary,
-            others,
-            output,
-        } => {
-            if others.is_empty() {
-                mix(&primary, &auxiliary, &output)
-            } else {
-                let mut files = vec![primary, auxiliary];
-                files.extend(others);
-                mix_many(files, &output)
-            }
-        }
+        Command::Mix { inputs, output } => match inputs.as_slice() {
+            [primary, auxiliary] => mix(primary, auxiliary, &output),
+            _ => mix_many(inputs, &output),
+        },
         Command::Record {
-            primary,
-            auxiliary,
-            others,
+            inputs,
             seconds,
             output,
-        } => {
-            let mut ids = vec![primary, auxiliary];
-            ids.extend(others);
-            live::record(ids, seconds, &output)
-        }
+        } => live::record(inputs, seconds, &output),
     }
 }
 
