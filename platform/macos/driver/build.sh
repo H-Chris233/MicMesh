@@ -22,7 +22,7 @@ fi
 codesign --force --sign "$identity" ${options[@]+"${options[@]}"} "$bundle"
 codesign --verify --strict "$bundle"
 if [[ ${1:-} = --test ]]; then
-  xcrun clang "${flags[@]}" test_host.c -o "$out/host" -framework CoreFoundation -framework CoreAudio
+  xcrun clang "${flags[@]}" test_host.c -o "$out/host" -framework CoreFoundation -framework CoreAudio -framework AudioToolbox
   codesign --force --sign "$identity" --identifier org.micmesh.desktop "$out/host"
   "$out/host" "$bundle/Contents/MacOS/MicMesh"
 fi

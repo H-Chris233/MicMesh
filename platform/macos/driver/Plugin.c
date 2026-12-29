@@ -174,11 +174,21 @@ static OSStatus addClient(AudioServerPlugInDriverRef d, UInt32 dev,
     return noErr;
 }
 
-static void notifyRunning(UInt32 dev) {
-    if (host) {
-        AudioObjectPropertyAddress a = {kAudioDevicePropertyDeviceIsRunning,
-                                        kAudioObjectPropertyScopeGlobal, 0};
-        host->PropertiesChanged(host, dev, 1, &a);
+static void notifyLifecycle(UInt32 dev, bool runningChanged) {
+    if (!host) return;
+    AudioObjectPropertyAddress changes[] = {
+        {MM_REQUESTS, kAudioObjectPropertyScopeGlobal, 0},
+        {MM_GENERATION, kAudioObjectPropertyScopeGlobal, 0},
+        {kAudioDevicePropertyDeviceIsRunning, kAudioObjectPropertyScopeGlobal, 0}
+    };
+    if (!writer(dev))
+        host->PropertiesChanged(host, dev, runningChanged ? 3 : 1, changes);
+    else if (runningChanged)
+        host->PropertiesChanged(host, dev, 1, changes + 2);
+    // A reader boundary can revoke the gate of an existing writer too.
+    if (runningChanged) {
+        AudioObjectPropertyAddress gateProperty = {MM_GATE, kAudioObjectPropertyScopeGlobal, 0};
+        host->PropertiesChanged(host, MM_WRITER_DEVICE, 1, &gateProperty);
     }
 }
 static void retire(Client *c, UInt32 n) {
@@ -209,8 +219,7 @@ static OSStatus removeClient(AudioServerPlugInDriverRef d, UInt32 dev,
     *p = old->next;
     pthread_mutex_unlock(&control);
     free(old);
-    if (before != running(dev))
-        notifyRunning(dev);
+    notifyLifecycle(dev, before != running(dev));
     return noErr;
 }
 static OSStatus runIO(AudioServerPlugInDriverRef d, UInt32 dev, UInt32 id, bool opening) {
@@ -250,8 +259,8 @@ static OSStatus runIO(AudioServerPlugInDriverRef d, UInt32 dev, UInt32 id, bool 
     result = noErr;
 end:
     pthread_mutex_unlock(&control);
-    if (before != running(dev))
-        notifyRunning(dev);
+    if (result == noErr)
+        notifyLifecycle(dev, before != running(dev));
     return result;
 }
 static OSStatus startIO(AudioServerPlugInDriverRef d, UInt32 dev, UInt32 id) {
@@ -605,6 +614,8 @@ static OSStatus setData(AudioServerPlugInDriverRef d, UInt32 id, pid_t pid,
             }
         }
         pthread_mutex_unlock(&control);
+        if (host && result == noErr)
+            host->PropertiesChanged(host, id, 1, a);
         return result;
     }
     default:

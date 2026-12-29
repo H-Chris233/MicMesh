@@ -122,10 +122,9 @@ static OSStatus render(void *ctx, AudioUnitRenderActionFlags *flags, const Audio
     Feed *f = ctx;
     uint64_t read = atomic_load_explicit(&f->consumed, memory_order_relaxed);
     uint64_t write = atomic_load_explicit(&f->produced, memory_order_acquire);
-    UInt32 ready = (atomic_load(&emergency) || atomic_load(&f->invalid) ||
-                    f->version != atomic_load(&routeVersion[f->monitor]))
-                       ? 0
-                       : (UInt32)fmin(count, write - read);
+    bool discard = atomic_load(&emergency) || atomic_load(&f->invalid) ||
+                   f->version != atomic_load(&routeVersion[f->monitor]);
+    UInt32 ready = discard ? 0 : (UInt32)fmin(count, write - read);
     for (UInt32 j = 0; j < io->mNumberBuffers; j++) {
         AudioBuffer b = io->mBuffers[j];
         if (!b.mData || !b.mNumberChannels)
@@ -139,7 +138,7 @@ static OSStatus render(void *ctx, AudioUnitRenderActionFlags *flags, const Audio
                 dst[i * b.mNumberChannels + ch] = x;
         }
     }
-    atomic_store_explicit(&f->consumed, read + ready, memory_order_release);
+    atomic_store_explicit(&f->consumed, discard ? write : read + ready, memory_order_release);
     return noErr;
 }
 
@@ -238,6 +237,8 @@ bool mm_feed_write(Feed *f, const float *src, uint32_t count) {
     if (!f || f->version != atomic_load(&routeVersion[f->monitor]) || atomic_load(&f->invalid) ||
         count > BUF)
         return false;
+    if (atomic_load(&emergency))
+        return true; // Silent without carrying a burst into the next session.
     uint64_t write = atomic_load_explicit(&f->produced, memory_order_relaxed);
     uint64_t read = atomic_load_explicit(&f->consumed, memory_order_acquire);
     if (write - read + count > BUF)

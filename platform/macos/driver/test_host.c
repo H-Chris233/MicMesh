@@ -8,11 +8,11 @@
 #include <unistd.h>
 
 static AudioServerPlugInDriverRef d;
-static OSStatus changed(AudioServerPlugInHostRef h, UInt32 dev, UInt32 count,
+static OSStatus propertyChanged(AudioServerPlugInHostRef h, UInt32 dev, UInt32 count,
                         const AudioObjectPropertyAddress *a) {
     return noErr;
 }
-static AudioServerPlugInHostInterface host = {.PropertiesChanged = changed};
+static AudioServerPlugInHostInterface host = {.PropertiesChanged = propertyChanged};
 #define ok(action) assert((action) == noErr)
 
 static AudioServerPlugInClientInfo client(UInt32 id, CFStringRef name) {
@@ -42,8 +42,12 @@ static void io(UInt32 client, bool write, uint64_t frame, UInt32 count, float *d
     UInt32 op = write ? kAudioServerPlugInIOOperationWriteMix : kAudioServerPlugInIOOperationReadInput;
     ok((*d)->DoIOOperation(d, dev, dev + 1, client, op, count, &info, data, NULL));
 }
+#include "test_feed.h"
+#include "test_readers.h"
 int main(int argc, char **argv) {
     assert(argc == 2);
+    if (!strcmp(argv[1], "--read-a")) return readMarkers(false);
+    if (!strcmp(argv[1], "--read-b")) return readMarkers(true);
     void *module = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!module) {
         fprintf(stderr, "%s\n", dlerror());
@@ -117,5 +121,7 @@ int main(int argc, char **argv) {
     ok((*d)->RemoveDeviceClient(d, MM_INPUT_DEVICE, &a));
     ok((*d)->RemoveDeviceClient(d, MM_INPUT_DEVICE, &b));
     assert(property(MM_INPUT_DEVICE, MM_REQUESTS) == 0);
+    testFeed();
+    multiProcess(argv[0]);
     puts("PASS: private host / writer identity / two readers / wrap / mute / stale handshake / reconnect / removal");
 }
