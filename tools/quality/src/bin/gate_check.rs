@@ -48,7 +48,7 @@ fn scenario(encoder: &Encoder, speaker: &Template, clip: &[f32], totals: &mut To
             // simulates decision timing, not scheduling of a live worker.
             if start.elapsed().as_millis() > GRACE as u128 * 10 {
                 totals.timeouts += 1;
-            } else if score.is_some_and(|s| s >= STRICT_MATCH) {
+            } else if score.is_some_and(micmesh_engine::verification::strict_match) {
                 assert!(gate.approve(req.ticket));
                 totals.approved += 1;
             }
@@ -74,13 +74,9 @@ fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     ensure!(
         args.len() >= 5 && args.len() % 2 == 1,
-        "gate_check CAM++.onnx ENROLL.wav TEST.wav ENROLL2.wav TEST2.wav ..."
+        "gate_check SPEAKER_MODEL.onnx ENROLL.wav TEST.wav ENROLL2.wav TEST2.wav ..."
     );
     let model = Path::new(&args[0]);
-    ensure!(
-        model.file_name().and_then(|n| n.to_str()) == Some(micmesh_speaker::PRIMARY_MODEL),
-        "use the desktop CAM++ model"
-    );
     let encoder = Encoder::open(model)?;
     let mut pairs = Vec::new();
     for pair in args[1..].as_chunks::<2>().0 {
@@ -115,7 +111,7 @@ fn main() -> Result<()> {
         }
     }
     println!(
-        "CAM++ gate: threshold={STRICT_MATCH} delay={}ms; open microphone with zero-padded final window",
+        "Fixture gate | threshold={STRICT_MATCH} delay={}ms | simulated continuous source with a zero-padded final window",
         DELAY * 10
     );
     for (name, s) in cohorts {

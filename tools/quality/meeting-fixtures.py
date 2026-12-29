@@ -67,7 +67,54 @@ def extract(recording):
     print(recording, "PCM SHA256", hashlib.sha256(raw).hexdigest(), flush=True)
 
 
+def turns(session, channels, group="turns"):
+    """Read the corresponding close-talk microphones for source-selection tests."""
+    import array
+    import io
+
+    directory = OUT.parent / group
+    directory.mkdir(parents=True, exist_ok=True)
+    annotations = fetch(f"rttm/near/{session}.rttm", 0, 1024 * 1024).decode()
+    ticks = (START + SECONDS) * 100
+    labels = [0] * ticks
+    for line in annotations.splitlines():
+        fields = line.split()
+        if fields[0] != "SPEAKER" or fields[1] != session:
+            raise ValueError("Unexpected speaker activity format")
+        slot = channels.index(int(fields[7].removeprefix("N_SPK")))
+        begin = round(float(fields[3]) * 100)
+        end = begin + round(float(fields[4]) * 100)
+        for tick in range(max(begin, 0), min(end, ticks)):
+            labels[tick] |= 1 << slot
+    n = HZ * (START + SECONDS)
+    combined = array.array('h', [0]) * (n * len(channels))
+    for index, channel in enumerate(channels):
+        path = f"audio/near/{session}_N_SPK{channel}.wav"
+        with wave.open(io.BytesIO(fetch(path, 0, 512 + n * 2))) as src:
+            if src.getnchannels() != 1 or src.getframerate() != HZ or src.getsampwidth() != 2:
+                raise ValueError("Expected signed 16-bit mono PCM")
+            data = src.readframes(n)
+            if len(data) != n * 2:
+                raise ValueError("Short range")
+            combined[index::len(channels)] = array.array('h', data)
+    with wave.open(str(directory / (session + ".wav")), "wb") as wav:
+        wav.setparams((len(channels), 2, HZ, 0, "NONE", "not compressed"))
+        wav.writeframes(combined.tobytes())
+    (directory / (session + ".labels")).write_bytes(bytes(labels))
+    print(session, "PCM SHA256", hashlib.sha256(combined.tobytes()).hexdigest(), flush=True)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--download-near-check"]:
+        turns("R8005_M8007", [8035, 8036, 8037, 8038], "turns-check")
+        turns("R8006_M8012", [8070, 8071, 8072, 8073], "turns-check")
+        turns("R8009_M8021", [8027, 8028], "turns-check")
+        sys.exit(0)
+    if sys.argv[1:] == ["--download-near"]:
+        turns("R8002_M8002", [8005, 8006, 8007, 8008])
+        turns("R8004_M8005", [8017, 8018, 8019, 8020])
+        turns("R8008_M8014", [8051, 8052, 8053])
+        sys.exit(0)
     if sys.argv[1:] != ["--download"]:
         raise SystemExit("See the dataset terms in tools/quality/README.md, then pass --download")
     OUT.mkdir(exist_ok=True, parents=True)

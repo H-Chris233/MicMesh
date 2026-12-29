@@ -1,6 +1,8 @@
 //! The model never runs on the device or UI threads.
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use micmesh_engine::verification::{Request, STRICT_MATCH, Ticket};
+use micmesh_engine::verification::{
+    NATURAL_EXPIRY, NATURAL_WINDOW, Request, Ticket, natural_bias, strict_match,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -131,15 +133,9 @@ impl Model {
                 Ok(Reply::Loaded(self.saved.is_some()))
             }
             Job::Enroll(pcm) => {
-                ensure!(pcm.len() >= 16000 * 4, "录入语音太短");
-                let (a, b) = pcm.split_at(pcm.len() / 2);
-                let first = encoder.encode(a).context("请在安静环境重新录入")?;
-                let second = encoder.encode(b).context("后半段语音不足")?;
-                ensure!(
-                    first.similarity(&second).is_some_and(|s| s >= 0.43),
-                    "两段声音差异过大，请重新录入"
-                );
-                let t = encoder.encode(&pcm)?;
+                let t = encoder
+                    .enroll(&pcm)
+                    .context("录入语音不足或两段声音差异过大，请在安静环境重新录入")?;
                 ensure!(active.load(Ordering::Acquire) == rev, "录入已取消");
                 let previous = native::read_secret()?;
                 ensure!(active.load(Ordering::Acquire) == rev, "录入已取消");
@@ -182,14 +178,14 @@ impl Model {
 
 use crate::state::{Status, Voice};
 use micmesh_core::{
-    Frame, HOP, RATE,
+    Frame, HOP,
     array::{Id, Mix},
 };
 use micmesh_engine::{Session, verification::StrictGate};
 use std::collections::BTreeMap;
 
 pub const ENROLL_TICKS: usize = 600;
-const NATURAL_SAMPLES: usize = RATE as usize * 3 / 2;
+const NATURAL_SAMPLES: usize = HOP * NATURAL_WINDOW;
 
 #[derive(Default)]
 struct Evidence {
@@ -274,17 +270,17 @@ impl VoiceSession {
                     if key.revision != self.epoch {
                         continue;
                     }
-                    if status.prefs.voice == Voice::Strict && value >= STRICT_MATCH {
+                    if status.prefs.voice == Voice::Strict && strict_match(value) {
                         self.gate.approve(key);
                     } else if status.prefs.voice == Voice::Natural
                         && let Some(e) = self.speech.get_mut(&key.source)
                     {
                         e.pending = false;
-                        if self.tick.saturating_sub(key.first_tick) > 220 {
+                        if self.tick.saturating_sub(key.first_tick) > NATURAL_EXPIRY {
                             continue;
                         }
                         e.last_match = self.tick;
-                        session.bias(key.source, ((value - 0.32) * 3.5).clamp(0., 1.));
+                        session.bias(key.source, natural_bias(value));
                     }
                 }
             }
@@ -340,7 +336,7 @@ impl VoiceSession {
                         continue;
                     }
                     let e = self.speech.entry(d.key).or_default();
-                    if self.tick.saturating_sub(e.last_match) > 220 {
+                    if self.tick.saturating_sub(e.last_match) > NATURAL_EXPIRY {
                         session.bias(d.key, 0.);
                     }
                     let Some(frame) = session.monitor(d.key) else {
@@ -353,7 +349,7 @@ impl VoiceSession {
                             let ticket = Ticket {
                                 revision: self.epoch,
                                 source: d.key,
-                                first_tick: self.tick - 149,
+                                first_tick: self.tick + 1 - NATURAL_WINDOW as u64,
                             };
                             e.pending = self.worker.as_ref().is_some_and(|w| {
                                 w.send(Job::Compare(Request {

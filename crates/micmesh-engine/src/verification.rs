@@ -5,7 +5,19 @@ use std::collections::VecDeque;
 
 /// Experimental operating point for CAM++ only. A cosine score is not an
 /// identity guarantee. Replay and speech overlap require separate evaluation.
-pub const STRICT_MATCH: f32 = 0.48;
+pub const STRICT_MATCH: f32 = 0.55;
+pub fn strict_match(score: f32) -> bool {
+    (STRICT_MATCH..=1.).contains(&score)
+}
+pub const NATURAL_WINDOW: usize = 150;
+pub const NATURAL_EXPIRY: u64 = 220;
+/// A soft, bounded selection preference. It never authorizes a strict segment.
+pub fn natural_bias(similarity: f32) -> f32 {
+    if !similarity.is_finite() {
+        return 0.;
+    }
+    ((similarity - 0.32) * 3.5).clamp(0., 1.)
+}
 pub const WINDOW: usize = 100;
 pub const GRACE: usize = 15;
 pub const DELAY: usize = WINDOW + GRACE;
@@ -112,6 +124,17 @@ impl StrictGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preference_is_finite_and_thresholds_remain_distinct() {
+        for bad in [-1., 0., f32::NAN, f32::INFINITY] {
+            assert_eq!(natural_bias(bad), 0.);
+        }
+        assert_eq!(natural_bias(0.99), 1.);
+        let ambiguous = 0.5142;
+        assert!(natural_bias(ambiguous) > 0. && !strict_match(ambiguous));
+        assert!(strict_match(STRICT_MATCH));
+        assert!(!strict_match(f32::NAN) && !strict_match(f32::INFINITY));
+    }
     #[test]
     fn no_leak_on_late_reply_or_template_change() {
         let mut gate = StrictGate::new(5);

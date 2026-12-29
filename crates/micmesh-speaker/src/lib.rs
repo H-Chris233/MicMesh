@@ -71,6 +71,20 @@ impl Encoder {
         })
     }
 
+    /// Require enough energy in each half and a consistent voice before
+    /// deriving the stored template. No raw samples are retained.
+    pub fn enroll(&self, pcm: &[f32]) -> Result<Template> {
+        ensure!(pcm.len() >= 16000 * 4, "enrollment too short");
+        let (left, right) = pcm.split_at(pcm.len() / 2);
+        let first = self.encode(left)?;
+        let second = self.encode(right)?;
+        ensure!(
+            first.similarity(&second).is_some_and(|score| score >= 0.43),
+            "inconsistent enrollment halves"
+        );
+        self.encode(pcm)
+    }
+
     pub fn decode(&self, bytes: &[u8]) -> Result<Template> {
         Template::from_bytes(bytes, self.model.dim() as usize, self.tag)
     }
