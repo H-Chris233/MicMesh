@@ -19,22 +19,22 @@ static void transfer(int socket, void *buffer, size_t size, bool send) {
     char *ptr = buffer;
     while (size) {
         ssize_t n = send ? write(socket, ptr, size) : read(socket, ptr, size);
-        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno == EINTR)
+            continue;
         assert(n > 0);
         size -= n;
         ptr += n;
     }
 }
-static float marker(uint64_t t) {
-    return (float)((t * 479 + 11) % 8171 + 1) / 8192.f;
-}
+static float marker(uint64_t t) { return (float)((t * 479 + 11) % 8171 + 1) / 8192.f; }
 static int readMarkers(bool second) {
     float buffer[StepFrames];
     for (int k = second ? JoinAt : 0; k < (second ? Steps : LeaveAt); k++) {
         for (int i = 0; i < StepFrames;) {
             int remaining = StepFrames - i;
             int want = second ? 127 : 256;
-            if (want > remaining) want = remaining;
+            if (want > remaining)
+                want = remaining;
             transfer(STDIN_FILENO, &want, sizeof(want), true);
             transfer(STDIN_FILENO, buffer, sizeof(float) * want, false);
             for (int j = 0; j < want; j++) {
@@ -92,7 +92,7 @@ static void multiProcess(char *exe) {
     ok(gate(epoch, getpid()));
     if (geteuid() != 0) {
         AudioServerPlugInClientInfo other = client(23, CFSTR("other-user"));
-        other.mProcessID = 1;  // A process with a different effective uid.
+        other.mProcessID = 1; // A process with a different effective uid.
         if ((*d)->AddDeviceClient(d, MM_INPUT_DEVICE, &other) == noErr) {
             assert((*d)->StartIO(d, MM_INPUT_DEVICE, 23) != noErr);
             ok((*d)->RemoveDeviceClient(d, MM_INPUT_DEVICE, &other));
@@ -103,21 +103,28 @@ static void multiProcess(char *exe) {
             b = spawnReader(exe, 22, true);
             assert(a.info.mProcessID != b.info.mProcessID);
         }
-        if (k == LeaveAt) reap(a);
-        if (k == 180) ok(gate(0, getpid()));
-        if (k == 200) ok(gate(epoch, getpid()));
+        if (k == LeaveAt)
+            reap(a);
+        if (k == 180)
+            ok(gate(0, getpid()));
+        if (k == 200)
+            ok(gate(epoch, getpid()));
         assert(property(MM_INPUT_DEVICE, MM_REQUESTS) == 1 + (k >= JoinAt && k < LeaveAt));
         assert(property(MM_INPUT_DEVICE, MM_GENERATION) == epoch);
         float samples[StepFrames];
-        for (int i = 0; i < StepFrames; i++) samples[i] = marker(k * StepFrames + i);
+        for (int i = 0; i < StepFrames; i++)
+            samples[i] = marker(k * StepFrames + i);
         io(20, true, k * StepFrames, StepFrames, samples);
-        if (k < LeaveAt) requestFrames(a, k);
-        if (k >= JoinAt) requestFrames(b, k);
+        if (k < LeaveAt)
+            requestFrames(a, k);
+        if (k >= JoinAt)
+            requestFrames(b, k);
     }
     reap(b);
     assert(!property(MM_INPUT_DEVICE, MM_REQUESTS));
     assert(!property(MM_WRITER_DEVICE, MM_GATE));
     ok((*d)->RemoveDeviceClient(d, MM_WRITER_DEVICE, &writer));
     alarm(0);
-    puts("PASS: private host / two subprocesses with offset start and 127/256-frame requests / mute / abrupt removal");
+    puts("PASS: private host / two subprocesses with offset start and 127/256-frame requests / mute / "
+         "abrupt removal");
 }

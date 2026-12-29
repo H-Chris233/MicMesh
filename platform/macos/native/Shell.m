@@ -2,10 +2,10 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <CoreAudio/CoreAudio.h>
-#import <Security/Security.h>
-#import <stdatomic.h>
-#import <ServiceManagement/ServiceManagement.h>
 #import <CoreGraphics/CGSession.h>
+#import <Security/Security.h>
+#import <ServiceManagement/ServiceManagement.h>
+#import <stdatomic.h>
 #import <unistd.h>
 
 extern void mm_emergency(bool);
@@ -22,9 +22,11 @@ static NSMutableArray<NSNumber *> *actions;
 
 @implementation MicMeshMenu
 - (void)menuNeedsUpdate:(NSMenu *)sender {
-    if (!self.login) return;
+    if (!self.login)
+        return;
     SMAppServiceStatus status = SMAppService.mainAppService.status;
-    self.login.state = status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.login.state =
+        status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.login.title = status == SMAppServiceStatusRequiresApproval ? @"批准登录启动…" : @"登录时启动";
 }
 - (void)clicked:(NSMenuItem *)sender {
@@ -34,8 +36,9 @@ static NSMutableArray<NSNumber *> *actions;
             [SMAppService openSystemSettingsLoginItems];
         } else {
             BOOL changed = app.status == SMAppServiceStatusEnabled ? [app unregisterAndReturnError:nil]
-                                                                : [app registerAndReturnError:nil];
-            if (!changed) self.detail.title = @"请在“登录项”中检查启动设置";
+                                                                   : [app registerAndReturnError:nil];
+            if (!changed)
+                self.detail.title = @"请在“登录项”中检查启动设置";
         }
         return;
     }
@@ -106,9 +109,11 @@ static NSMutableArray<NSNumber *> *actions;
         return;
     // Screen lock notifications are advisory. Revalidate the console user
     // independently before capture and suspend on a login session change.
-    for (NSString *n in @[@"com.apple.screenIsLocked", @"com.apple.screenIsUnlocked"])
-        [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(session:)
-                                                             name:n object:nil];
+    for (NSString *n in @[ @"com.apple.screenIsLocked", @"com.apple.screenIsUnlocked" ])
+        [NSDistributedNotificationCenter.defaultCenter addObserver:self
+                                                          selector:@selector(session:)
+                                                              name:n
+                                                            object:nil];
     for (NSString *n in @[
              NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
              NSWorkspaceSessionDidResignActiveNotification,
@@ -196,14 +201,15 @@ void mm_request(void) {
 }
 int mm_console_state(void) {
     CFDictionaryRef current = CGSessionCopyCurrentDictionary();
-    if (!current) return 2;
+    if (!current)
+        return 2;
     CFNumberRef user = CFDictionaryGetValue(current, kCGSessionUserIDKey);
     int uid = -1;
     bool allowed = user && CFGetTypeID(user) == CFNumberGetTypeID() &&
-        CFNumberGetValue(user, kCFNumberIntType, &uid) && (uid_t)uid == geteuid() &&
-        CFDictionaryGetValue(current, kCGSessionOnConsoleKey) == kCFBooleanTrue;
+                   CFNumberGetValue(user, kCFNumberIntType, &uid) && (uid_t)uid == geteuid() &&
+                   CFDictionaryGetValue(current, kCGSessionOnConsoleKey) == kCFBooleanTrue;
     bool locked = atomic_load(&screenLocked) || atomic_load(&displaysAsleep) ||
-        CFDictionaryGetValue(current, CFSTR("CGSSessionScreenIsLocked")) == kCFBooleanTrue;
+                  CFDictionaryGetValue(current, CFSTR("CGSSessionScreenIsLocked")) == kCFBooleanTrue;
     CFRelease(current);
     return !allowed ? 2 : locked ? 1 : 0;
 }
