@@ -452,6 +452,14 @@ impl Runtime {
             Action::Enable(enabled) => self.state.prefs.enabled = enabled,
             Action::Mute(v) => self.state.prefs.muted = v,
             Action::Warm(v) => self.state.prefs.warm = v,
+            Action::SingleSource(single) => {
+                if self.state.prefs.single_source != single {
+                    self.state.prefs.single_source = single;
+                    self.session.set_fusion(!single);
+                    self.worker.flush();
+                    self.state.verified = false;
+                }
+            }
             Action::Window(visible) => {
                 self.visible = visible;
                 if !visible {
@@ -838,6 +846,7 @@ impl Runtime {
             watch(stop.clone(), self.events.clone());
         }
         self.session.lock_area(self.state.prefs.locked);
+        self.session.set_fusion(!self.state.prefs.single_source);
         let mut next = Instant::now();
         let mut publish = next;
         loop {
@@ -1087,6 +1096,22 @@ mod tests {
                 assert_eq!(r.state.devices[3].meter.weight, 1.);
             }
             assert_eq!(r.state.prefs.locked, Some(2));
+        }
+    }
+
+    #[test]
+    fn compare_modes_without_restarting_devices() {
+        let mut r = active();
+        let t = r.live[&1].token;
+        for single in [false, true, false] {
+            r.act(Action::SingleSource(single));
+            r.reconcile();
+            for _ in 0..30 {
+                r.audio(true).unwrap();
+            }
+            assert_eq!(r.live[&1].token, t);
+            assert_eq!(r.state.capturing(), 4);
+            assert_eq!(r.state.contributors() == 1, single);
         }
     }
 

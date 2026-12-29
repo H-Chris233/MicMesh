@@ -86,6 +86,9 @@ impl Session {
     pub fn lock_area(&mut self, area: Option<Area>) {
         self.mixer.lock_area(area);
     }
+    pub fn set_fusion(&mut self, enabled: bool) {
+        self.mixer.set_fusion(enabled);
+    }
     pub fn bias(&mut self, id: Id, confidence: f32) {
         self.mixer.bias(id, confidence);
     }

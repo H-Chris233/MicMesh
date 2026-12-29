@@ -231,3 +231,66 @@ fn one_fft_result_is_not_two_independent_observations() {
     }
     assert!((5..9).contains(&first.unwrap()));
 }
+
+#[test]
+fn single_input_fallback_keeps_the_clock_and_recovers_fusion() {
+    let mut mixer = ArrayMixer::new();
+    for id in 1..=3 {
+        mixer.configure(id, Settings::default());
+    }
+    let mut outputs = 0;
+    for t in 0..70 {
+        if t == 20 || t == 40 {
+            mixer.set_fusion(t == 40);
+        }
+        for id in 1..=3 {
+            mixer.submit(id, synth(t, (id as i64 - 1) * 8, id as u32 * 721121));
+        }
+        if let Some(out) = mixer.advance() {
+            if (20..40).contains(&t) {
+                assert_eq!(out.contributors, 1);
+                let id = out.reference.unwrap();
+                assert_eq!(
+                    out.samples,
+                    synth(t - 2, (id as i64 - 1) * 8, id as u32 * 721121)
+                );
+            } else if t > 48 {
+                assert_eq!(out.contributors, 3);
+            }
+            outputs += 1;
+        }
+    }
+    assert_eq!(outputs + mixer.finish().count(), 70);
+}
+#[test]
+fn a_short_impulse_elsewhere_does_not_steal_a_pause() {
+    let mut mixer = ArrayMixer::new();
+    mixer.configure(
+        1,
+        Settings {
+            area: 1,
+            ..Default::default()
+        },
+    );
+    mixer.configure(
+        2,
+        Settings {
+            area: 2,
+            ..Default::default()
+        },
+    );
+    for t in 0..45 {
+        mixer.submit(1, if t < 20 { synth(t, 0, 77) } else { [0.; HOP] });
+        mixer.submit(
+            2,
+            if matches!(t, 23 | 24 | 32..=44) {
+                synth(t, 5, 123)
+            } else {
+                [0.; HOP]
+            },
+        );
+        if let Some(m) = mixer.advance() {
+            assert_eq!(m.reference, Some(if t < 34 { 1 } else { 2 }), "time {t}");
+        }
+    }
+}

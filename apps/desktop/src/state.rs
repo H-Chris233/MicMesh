@@ -57,6 +57,8 @@ impl DevicePref {
 pub struct Prefs {
     pub enabled: bool,
     pub muted: bool,
+    /// Continue listening to eligible inputs but route only one at a time.
+    pub single_source: bool,
     pub warm: bool,
     pub voice: Voice,
     pub devices: BTreeMap<String, DevicePref>,
@@ -131,6 +133,7 @@ pub enum Action {
     Enable(bool),
     Mute(bool),
     Warm(bool),
+    SingleSource(bool),
     Change(Id, DevicePref),
     Lock(Option<u32>),
     Listen(Option<Id>),
@@ -296,6 +299,9 @@ impl Status {
         }
         if self.capturing() == 0 {
             return "接入 USB 设备或手动加入麦克风".into();
+        }
+        if self.prefs.single_source {
+            return format!("{} 支采集 · 单麦择优输出", self.capturing());
         }
         format!(
             "{} 支采集 · {} 支参与融合",

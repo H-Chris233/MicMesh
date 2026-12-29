@@ -2,7 +2,7 @@
 //! real microphone. Inputs are a model directory and a three-column TSV.
 use anyhow::{Context, Result, ensure};
 use micmesh_core::{
-    HOP, RATE,
+    HOP, Mixer, RATE,
     array::{ArrayMixer, Settings},
 };
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig};
@@ -36,8 +36,28 @@ fn recognize(model: &OfflineRecognizer, pcm: &[f32]) -> Result<String> {
         .collect())
 }
 
+const CASES: usize = 10;
+
+fn pair_baseline(input: &[Vec<f32>]) -> Vec<f32> {
+    let mut m = Mixer::new();
+    let mut data = Vec::new();
+    for at in (0..input[0].len()).step_by(HOP) {
+        let frame = |i: usize| std::array::from_fn(|j| input[i].get(at + j).copied().unwrap_or(0.));
+        if let Some(y) = m.push(Some(&frame(0)), Some(&frame(1))) {
+            data.extend(y.samples);
+        }
+    }
+    for tail in m.finish() {
+        data.extend(tail.samples);
+    }
+    data.truncate(input[0].len());
+    data
+}
+
 fn mix(input: &[Vec<f32>], subset: usize) -> (Vec<f32>, usize) {
     let mut m = ArrayMixer::new();
+    m.set_fusion(subset != 8);
+    let subset = if subset == 8 { 7 } else { subset };
     let mut data = Vec::new();
     let mut fused = 0;
     for i in 0..input.len() {
@@ -71,10 +91,10 @@ fn mix(input: &[Vec<f32>], subset: usize) -> (Vec<f32>, usize) {
 struct Results {
     chars: usize,
     cases: usize,
-    errors: [usize; 8],
-    misses: [usize; 8],
-    first: [usize; 8],
-    last: [usize; 8],
+    errors: [usize; CASES],
+    misses: [usize; CASES],
+    first: [usize; CASES],
+    last: [usize; CASES],
     oracle: [usize; 2],
     fused: usize,
     ticks: usize,
@@ -83,8 +103,8 @@ impl Results {
     fn push(
         &mut self,
         reference: &str,
-        actual: &[String; 8],
-        errors: &[usize; 8],
+        actual: &[String; CASES],
+        errors: &[usize; CASES],
         fused: usize,
         ticks: usize,
     ) {
@@ -117,11 +137,40 @@ impl Results {
         );
     }
 }
+fn paired_intervals(speakers: &std::collections::BTreeMap<String, Results>) {
+    // Resample whole voice clusters, never individual characters.
+    let groups = speakers.values().collect::<Vec<_>>();
+    if groups.len() < 2 {
+        return;
+    }
+    for baseline in [1, 3, 8, 9] {
+        let mut seed = 76012u64;
+        let mut samples = Vec::with_capacity(10000);
+        for _ in 0..10000 {
+            let mut delta = 0f64;
+            let mut symbols = 0usize;
+            for _ in 0..groups.len() {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let group = groups[(seed >> 32) as usize % groups.len()];
+                delta += group.errors[7] as f64 - group.errors[baseline] as f64;
+                symbols += group.chars;
+            }
+            samples.push(100. * delta / symbols as f64);
+        }
+        samples.sort_by(f64::total_cmp);
+        println!(
+            "cluster bootstrap n={} | CER(7) - CER({baseline}) pp | 95% [{:.2},{:.2}]",
+            groups.len(),
+            samples[249],
+            samples[9749]
+        );
+    }
+}
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     ensure!(
         args.len() >= 3,
-        "quality MODEL_DIR FIXTURES.tsv [noise dB below RMS]"
+        "quality MODEL_DIR FIXTURES.tsv [noise dB below RMS] [scene] [seed]"
     );
     let mut cfg = OfflineRecognizerConfig::default();
     cfg.model_config.zipformer_ctc.model = Some(format!("{}/model.int8.onnx", args[1]));
@@ -142,7 +191,9 @@ fn main() -> Result<()> {
         "invalid scene"
     );
     let mut worst = [0; 2];
-    let mut seed = 163498u32;
+    ensure!(snr.is_finite(), "invalid SNR");
+    let mut seed = args.get(5).map_or(Ok(163498u32), |v| v.parse())?;
+    println!("noise seed {seed}");
     let mut rng = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (seed as i32) as f32 / 2147483648.
@@ -212,12 +263,14 @@ fn main() -> Result<()> {
                     .collect()
             })
             .collect();
-        let mut errors = [0usize; 8];
+        let mut errors = [0usize; CASES];
         let mut fused = 0;
-        let mut actual: [String; 8] = Default::default();
+        let mut actual: [String; CASES] = Default::default();
         for (k, transcribed) in actual.iter_mut().enumerate() {
             let output = if k == 0 {
                 pcm.clone()
+            } else if k == 9 {
+                pair_baseline(&inputs)
             } else {
                 let (y, f) = mix(&inputs, k);
                 if k == 7 {
@@ -245,6 +298,7 @@ fn main() -> Result<()> {
         );
     }
     ensure!(overall.chars != 0, "no reference text");
+    paired_intervals(&speakers);
     for (speaker, stats) in speakers {
         stats.report(&speaker);
     }
@@ -256,7 +310,7 @@ fn main() -> Result<()> {
     let chars = overall.chars;
     let totals = overall.errors;
     println!(
-        "SNR {snr} dB | chars {chars} | errors by mask (0=clean,1/2/4=single,3/5/6=pair,7=array) {totals:?}"
+        "SNR {snr} dB | chars {chars} | errors by mask (0=clean,1/2/4=single,3/5/6=pair,7=array,8=selection,9=legacy) {totals:?}"
     );
     println!(
         "CER % {:.2?}",

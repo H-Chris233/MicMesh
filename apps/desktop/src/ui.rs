@@ -549,6 +549,7 @@ impl Render for Console {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.hub.status();
         let p = &s.prefs;
+        let single_source = p.single_source;
         let selected = s
             .devices
             .iter()
@@ -761,10 +762,40 @@ impl Render for Console {
                             "无输出".into()
                         })),
                 )
-                .child(label(p.locked.map_or_else(
-                    || "自动跟随".to_string(),
-                    |a| format!("已锁定 {}", area(a)),
-                )))
+                .child(
+                    row()
+                        .gap_1()
+                        .child(button(
+                            cx,
+                            "adaptive",
+                            "自适应融合",
+                            !single_source,
+                            s.enrollment.is_none(),
+                            |me, _| me.hub.send(Action::SingleSource(false)),
+                        ))
+                        .child(button(
+                            cx,
+                            "select",
+                            "单麦择优",
+                            single_source,
+                            s.enrollment.is_none(),
+                            |me, _| me.hub.send(Action::SingleSource(true)),
+                        )),
+                )
+                .map(|footer| {
+                    if let Some(a) = p.locked {
+                        footer.child(button(
+                            cx,
+                            "unlock-area",
+                            format!("解锁{}", area(a)),
+                            true,
+                            true,
+                            |me, _| me.hub.send(Action::Lock(None)),
+                        ))
+                    } else {
+                        footer.child(label("自动跟随"))
+                    }
+                })
                 .child(label(format!("声纹 · {}", p.voice.label())))
                 .child(
                     label(

@@ -191,6 +191,7 @@ pub struct ArrayMixer {
     tick: u64,
     queued: usize,
     area: Option<Area>,
+    fusion: bool,
     active: Vec<usize>,
     covariance: Vec<f32>,
     gradient: Vec<f32>,
@@ -214,6 +215,7 @@ impl ArrayMixer {
             tick: 0,
             queued: 0,
             area: None,
+            fusion: true,
             active: vec![],
             covariance: vec![],
             gradient: vec![],
@@ -296,6 +298,14 @@ impl ArrayMixer {
             self.invalidate_reference();
         }
     }
+    /// Select a single input with the same tracking and room policy. This
+    /// leaves the sample clock intact and discards all previous joint weights.
+    pub fn set_fusion(&mut self, enabled: bool) {
+        if self.fusion != enabled {
+            self.fusion = enabled;
+            self.invalidate_reference();
+        }
+    }
     pub fn bias(&mut self, id: Id, confidence: f32) {
         if let Ok(i) = self.index(id) {
             self.channels[i].bias = if confidence.is_finite() {
@@ -357,7 +367,27 @@ impl ArrayMixer {
         };
         let a = &self.channels[old];
         let b = &self.channels[best];
-        if old == best || b.signal < 1e-7 || (a.signal >= 1e-7 && b.score() <= a.score() * 1.45) {
+        // Inside one confirmed acoustic group the weights can adapt without
+        // moving the output's time origin. Explicit preferences and speaker
+        // evidence still use the ordinary handoff threshold.
+        let same_group = b.locked_for > 0
+            && b.meter.weight > 0.
+            && a.overloaded == 0
+            && !(b.config.prefer && !a.config.prefer)
+            && b.bias <= a.bias + 0.1;
+        let margin = if same_group { 2.8 } else { 1.45 };
+        let transient = a.signal < 1e-7
+            && b.track.present[CURRENT + 1..].iter().all(|&v| v)
+            && b.track.pcm[START + HOP..]
+                .as_chunks::<HOP>()
+                .0
+                .iter()
+                .any(|f| f.iter().map(|v| v * v).sum::<f32>() / (HOP as f32) < 1e-7);
+        if old == best
+            || transient
+            || b.signal < 1e-7
+            || (a.signal >= 1e-7 && b.score() <= a.score() * margin)
+        {
             self.challenge = None;
             return Some(old);
         }
@@ -400,7 +430,7 @@ impl ArrayMixer {
         a.lag = 0.;
         a.target = 1.;
         let can_compare = a.signal > 1e-7 && a.valid_window();
-        if can_compare && self.channels.len() > 1 {
+        if self.fusion && can_compare && self.channels.len() > 1 {
             self.group(anchor);
             if self.active.len() > 1 {
                 self.solve();
